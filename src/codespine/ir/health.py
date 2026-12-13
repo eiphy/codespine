@@ -1,0 +1,114 @@
+"""Codebase-level representation health summary derived from IR 2 DataConcepts."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from codespine.ir._primitives import expect_float, expect_nonneg_int
+
+
+class ConceptHealthView(Protocol):
+    """Minimal structural view of a scored DataConcept for HealthSummary calculation."""
+
+    @property
+    def zone(self) -> str: ...
+
+    @property
+    def friction_score(self) -> float: ...
+
+    @property
+    def spine_score(self) -> float: ...
+
+    @property
+    def suppressions(self) -> tuple[object, ...]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HealthSummary:
+    """Aggregated codebase data-representation health counters and debt metrics."""
+
+    representation_debt: float = 0.0
+    weighted_mean_friction: float = 0.0
+    hotspot_count: int = 0
+    local_friction_count: int = 0
+    healthy_spine_count: int = 0
+    normal_count: int = 0
+    zombie_count: int = 0
+    suppressed_count: int = 0
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "representation_debt": self.representation_debt,
+            "weighted_mean_friction": self.weighted_mean_friction,
+            "hotspot_count": self.hotspot_count,
+            "local_friction_count": self.local_friction_count,
+            "healthy_spine_count": self.healthy_spine_count,
+            "normal_count": self.normal_count,
+            "zombie_count": self.zombie_count,
+            "suppressed_count": self.suppressed_count,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> HealthSummary:
+        return cls(
+            representation_debt=expect_float(
+                data.get("representation_debt", 0.0), "HealthSummary.representation_debt"
+            ),
+            weighted_mean_friction=expect_float(
+                data.get("weighted_mean_friction", 0.0), "HealthSummary.weighted_mean_friction"
+            ),
+            hotspot_count=expect_nonneg_int(
+                data.get("hotspot_count", 0), "HealthSummary.hotspot_count"
+            ),
+            local_friction_count=expect_nonneg_int(
+                data.get("local_friction_count", 0), "HealthSummary.local_friction_count"
+            ),
+            healthy_spine_count=expect_nonneg_int(
+                data.get("healthy_spine_count", 0), "HealthSummary.healthy_spine_count"
+            ),
+            normal_count=expect_nonneg_int(
+                data.get("normal_count", 0), "HealthSummary.normal_count"
+            ),
+            zombie_count=expect_nonneg_int(
+                data.get("zombie_count", 0), "HealthSummary.zombie_count"
+            ),
+            suppressed_count=expect_nonneg_int(
+                data.get("suppressed_count", 0), "HealthSummary.suppressed_count"
+            ),
+        )
+
+
+def compute_health_summary(concepts: Sequence[ConceptHealthView]) -> HealthSummary:
+    """Compute HealthSummary deterministically from scored DataConcepts."""
+
+    active = [c for c in concepts if c.zone != "zombie"]
+    representation_debt = round(
+        sum(float(c.friction_score) * float(c.spine_score) / 100.0 for c in active),
+        2,
+    )
+    if active:
+        total_weight = sum(max(1.0, float(c.spine_score)) for c in active)
+        weighted_sum = sum(float(c.friction_score) * max(1.0, float(c.spine_score)) for c in active)
+        weighted_mean_friction = round(weighted_sum / total_weight, 2)
+    else:
+        weighted_mean_friction = 0.0
+
+    hotspot_count = sum(1 for c in concepts if c.zone == "refactor_hotspot")
+    local_friction_count = sum(1 for c in concepts if c.zone == "local_friction")
+    healthy_spine_count = sum(1 for c in concepts if c.zone == "healthy_spine")
+    normal_count = sum(1 for c in concepts if c.zone == "normal")
+    zombie_count = sum(1 for c in concepts if c.zone == "zombie")
+    suppressed_count = sum(1 for c in concepts if bool(c.suppressions))
+
+    return HealthSummary(
+        representation_debt=representation_debt,
+        weighted_mean_friction=weighted_mean_friction,
+        hotspot_count=hotspot_count,
+        local_friction_count=local_friction_count,
+        healthy_spine_count=healthy_spine_count,
+        normal_count=normal_count,
+        zombie_count=zombie_count,
+        suppressed_count=suppressed_count,
+    )

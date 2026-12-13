@@ -1,0 +1,210 @@
+# codespine
+
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-3776ab.svg)](https://www.python.org)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-2da44e.svg)](#4-how-it-works-configuration--roadmap)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+From the perspective of core data representations (dataclasses, dicts, configurations, etc.), codespine helps:
+- **Codebase Comprehension** — Extract core **Data Spines**, launch entrypoints, and config/env ingress from an unfamiliar repository in seconds without executing code (`codespine show` / `codespine analyze --open`).
+- **Codebase Quality Measurement** — Quantify structural data health (`representation_debt`, 4-axis active friction, polymorphic shell count, and dead-model candidates) within a project and across releases.
+- **Agent Guardrails & Architecture Refactoring** — Give coding agents repo-wide structural context so they don't just write local patches: ground on Protected Spines *before* editing (`codespine show`), block sloppy duplicate schemas *before* commit (`codespine check`), and inspect flagged `file:line` sites to propose clean architectural consolidations.
+- **Coding Agent Benchmarking & Evaluation** — Benchmark coding agents beyond unit-test `pass@1`. Given `(base_commit, agent_patch)`, `codespine` deterministically measures `debt_delta`, newly introduced parallel structures, and boundary bypasses via pure static AST (zero sandbox execution overhead) — separating agents that preserve codebase architecture from agents that pass tests via sloppy shortcuts.
+
+`codespine` extracts the core **Data Spines** (load-bearing data structures and contracts) from a codebase, and gives AI coding agents global structural visibility — preventing **data concept drift** and enabling agents to design cleaner, more cohesive data architectures as the codebase evolves.
+
+![CodeSpine Interactive Quadrant Dashboard (Dark)](docs/assets/dashboard-dark.png)
+
+## Typical Data Concept Drift
+
+Data concept drift is a pervasive structural problem as codebases grow — especially when contributors or coding agents iterate with narrow local context (passing linters, type checks, and unit tests while fracturing shared data representations). From static AST alone, `codespine` surfaces **five core categories of representation drift**.
+
+> *Every source-level diagnosis and **Better design (by Gemini Carbon High)** proposal below was produced autonomously by a coding agent after running `codespine` and inspecting the flagged `file:line` source code.*
+
+### 1. Redundant Parallel Classes (`PARALLEL_SHADOWS`)
+
+- **What it is**: Two or more independent classes (without inheritance or composition) represent essentially the same data concept and can be directly unified or composed; when one evolves, the parallel twin silently falls behind.
+- **Example & source flaw ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150))**: [`UsageMetrics`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/types/usage_metrics.py#L32-L78) (7-field `BaseModel`, which already defines `add_usage_metrics()`) and [`TokenProcess`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/agents/agent_builder/utilities/base_token_process.py#L8-L38) (independent 5-field `BaseModel`) duplicate 5 token counters. Worse, [`token_counter_callback.py:55-65`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/utilities/token_counter_callback.py#L55-L65) first parses a full 7-field `UsageMetrics`, manually copies only 3 old fields into `TokenProcess`, and later calls `TokenProcess.get_summary()` to reconstruct a new `UsageMetrics` — silently resetting `reasoning_tokens` and `cache_creation_tokens` back to `0`.
+- **Better design (by Gemini Carbon High)**: Delete the duplicate counter fields on `TokenProcess` and accumulate directly on a single `UsageMetrics` instance via `add_usage_metrics()` (or compose `metrics: UsageMetrics = Field(default_factory=UsageMetrics)`), eliminating the lossy `UsageMetrics -> TokenProcess -> UsageMetrics` roundtrip.
+
+### 2. Untyped Raw-`dict` Shadows (`PARALLEL_SHADOWS`)
+
+- **What it is**: A canonical `dataclass` or `BaseModel` already exists, yet sibling code paths hand-assemble ad-hoc raw `dict`s with overlapping keys — bypassing type validation and drifting in key coverage across branches.
+- **Example & source flaw ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150) & [`modelcontextprotocol/python-sdk` @ `643f5e9`](https://github.com/modelcontextprotocol/python-sdk/tree/643f5e9242b1f6012ba713f0e820bca44cacb15e))**: Even though all 7 fields on `UsageMetrics` default to `0`, [`azure/completion.py`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/llms/providers/azure/completion.py#L1289-L1395) builds a **3-key** raw `usage_data` `dict` in its streaming branch (`:1289`), a **5-key** raw `dict` in its non-streaming branch (`:1387`), and a **1-key** `{"total_tokens": 0}` fallback (`:1395`) — causing streaming calls to drop cached and reasoning token counts. Similarly, `mcp-python-sdk` defines an 8-field [`AuthorizationRequest`](https://github.com/modelcontextprotocol/python-sdk/blob/643f5e9242b1f6012ba713f0e820bca44cacb15e/src/mcp/server/auth/handlers/authorize.py#L25-L40) `BaseModel` on the server while hand-assembling a 9-key raw `auth_params` `dict` on the client ([`oauth2.py:432`](https://github.com/modelcontextprotocol/python-sdk/blob/643f5e9242b1f6012ba713f0e820bca44cacb15e/src/mcp/client/auth/oauth2.py#L432-L453)).
+- **Better design (by Gemini Carbon High)**: Parse provider responses directly into `UsageMetrics` at both streaming and non-streaming boundaries; when optional protocol fields cannot be zeroed out on the wire (such as omitted OAuth2 query params), define optional `None`-defaulted fields on one shared `BaseModel` and serialize with `.model_dump(exclude_none=True)` instead of maintaining parallel raw `dict`s.
+
+### 3. Unlinked Step Lifecycle Copies & Field Renaming (`SCHEMA_CHURN`)
+
+- **What it is**: Closely related lifecycle stages of the same domain entity re-copy shared fields across separate classes and rename attributes in manual conversion glue, instead of sharing a common structural core.
+- **Example & source flaw ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150))**: [`PlanStep`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/utilities/planning_types.py#L14-L43) (4 fields), [`TodoItem`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/utilities/planning_types.py#L27-L43) (7 fields, adding internal UUID `id`, `status`, `result`), and [`TodoExecutionResult`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/lite_agent_output.py#L16-L31) (6 fields, public output omitting `id` and exposing `tool_used`) are three unlinked `BaseModel` classes copying `step_number`, `description`, and `depends_on` three times — while [`from_todo_items()`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/lite_agent_output.py#L100-L109) simply copies `tool_used=item.tool_to_use` without actually recording which tool ran.
+- **Better design (by Gemini Carbon High)**: Respect the semantic distinction between *internal plan state* (with internal `id` and `planned_tool`) and *public execution summary* (without `id`, reporting actual `executed_tool`), while extracting a shared immutable `StepSpec(step_number, description, depends_on)` base/component and tracking `executed_tool` separately from `planned_tool` during execution.
+
+### 4. Scattered Environment & Configuration Reads (`CONFIG_SPRAWL`)
+
+- **What it is**: Multiple business modules read `os.environ` or config files directly instead of routing through a single configuration ingress, causing env-var names and fallback rules to diverge silently across subsystems.
+- **Example & source flaw ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150))**: OpenAI base-URL environment variables are read directly via `os.getenv` in 6 places across 3 separate business packages: [`llm.py:609-610`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/llm.py#L609-L610) checks `OPENAI_BASE_URL or OPENAI_API_BASE`, whereas [`providers/openai/completion.py:435,564`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/llms/providers/openai/completion.py#L435) and [`utilities/llm_utils.py:528`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/utilities/llm_utils.py#L528) only read `OPENAI_API_BASE` — breaking behavior when a user sets only `OPENAI_BASE_URL`.
+- **Better design (by Gemini Carbon High)**: Resolve `OPENAI_BASE_URL` / `OPENAI_API_BASE` precedence once in a dedicated configuration resolver and pass the resolved typed endpoint into `LLM` and provider clients.
+
+### 5. Overgrown Low-Cohesion "God" Models (`COHESION_BLOAT`)
+
+- **What it is**: A single top-level data model accumulates dozens of orthogonal attributes; downstream subsystems all couple to the entire god class even though each consumer only reads a tiny, non-overlapping slice of fields.
+- **Example & source flaw ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150))**: [`Agent`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/agent/core.py#L286) flattens **77 fields** (persona, LLM settings, memory, knowledge, A2A, tool approval, checkpoints, guardrails) onto one class; 16 downstream reader modules across 5 subsystems each access an average of only **3% (2–4 fields)** with near-zero overlap (`pair_jaccard = 0.09`).
+- **Better design (by Gemini Carbon High)**: Group orthogonal fields into cohesive composed sub-models (`AgentPersona`, `ExecutionLimits`, `KnowledgeConfig`, `MemoryConfig`, `ApprovalPolicy`) stored as fields on `Agent`, and pass only the relevant sub-model into each subsystem (keeping top-level flat kwargs on `Agent.__init__` only as an optional convenience façade if desired).
+
+---
+
+## 1. Quick Start (30 Seconds)
+
+### Install (or run instantly via `uvx`)
+
+```bash
+uv tool install codespine
+```
+
+### Wire into your Coding Agent (`init` -> paste 1 prompt)
+
+Initialize `.codespine.toml` in your repository root:
+
+```bash
+codespine init
+```
+
+`codespine init` writes an explicit `.codespine.toml` template and prints a ready-to-paste **Agent Onboarding Prompt**. Send it to Claude Code, Cursor, Codex, or Antigravity so the agent tunes your repo boundaries automatically:
+
+```text
+Inspect this repository's package layout, tune `exclude`, `components`, and `config_modules`
+in `.codespine.toml`, run `codespine show` to verify clean signal, and add the CodeSpine
+guardrails below to CLAUDE.md (or AGENTS.md).
+```
+
+Your `CLAUDE.md` / `AGENTS.md` guardrail block is three concise rules:
+
+```markdown
+## Data Architecture Guardrails (CodeSpine)
+1. Before creating or modifying data models, run `codespine show` (or `codespine show <name>`) to inspect protected core contracts and reuse existing structures.
+2. Before finishing your work, run `codespine check` to verify no new representation drift was introduced.
+3. Whenever `codespine` flags a concept or drift site, read the flagged `file:line` source code first to distinguish intentional boundary semantics from accidental duplication before refactoring (never add `# codespine: ignore` without human approval).
+```
+
+### Optional: Visual X-Ray for Humans
+
+```bash
+codespine analyze --open
+# Or zero-install one-liner on any Python repo:
+uvx codespine analyze --open
+```
+
+Renders a single-file offline interactive HTML dashboard to your system temp directory and opens it in your browser — leaving zero untracked files in your Git working tree.
+
+---
+
+## 2. Daily Agent Workflow & CLI Overview
+
+```mermaid
+flowchart LR
+  TASK["Agent Task"] --> SHOW["1. Ground: codespine show"]
+  SHOW -->|"Reuse Protected Spines"| EDIT["2. Write / Edit Code"]
+  EDIT --> CHECK{"3. Gate: codespine check"}
+  CHECK -->|"PASS (1 line, ~20 tokens)"| DONE["Commit / Open PR"]
+  CHECK -->|"FAIL (file:line drift)"| READ["Read file:line & Refactor"]
+  READ --> CHECK
+  CHECK -->|"Added ignore rule"| REV["REVIEW REQUIRED (Human)"]
+```
+
+- **`codespine show [concept]`** gives the agent a read-only snapshot of protected core contracts, fields, and existing shells in one command (zero temp files).
+- **`codespine check`** compares your working tree against a Git base preset using `--fail-on recommended` (`--fail-on new-hotspot,worse-hotspot,new-shadow,new-private-bypass`), exiting `0` with a single summary line when clean or `1` with actionable `file:line` violations:
+
+| Command | Compares current working tree against | Best for |
+| --- | --- | --- |
+| `codespine check` *(default: `latest`)* | Latest commit (`HEAD`) | Agent pre-commit self-check while editing |
+| `codespine check --base remote` | Upstream tracking branch (`@{upstream}`) | Checking local unpushed commits before `git push` |
+| `codespine check --base main` | Merge-base with `main` (or `master`) | Full feature-branch review & PR CI gates |
+| `codespine check --base <git-ref>` | Any tag, branch, or commit SHA | Agent benchmark evaluation & release audits |
+
+All five CLI commands at a glance (`codespine <cmd> --help` for full flags):
+
+| Command | Purpose |
+| --- | --- |
+| `codespine init [--print-agent-guide]` | Generate `.codespine.toml` and print the Coding Agent onboarding prompt + guardrails |
+| `codespine show [QUERY] [-t PATH] [--json]` | Cold-start map of Protected Spines, or deep card for any concept/config key |
+| `codespine check [PATH...] [--base PRESET]` | Gate working tree against `latest`, `remote`, `main`, or any Git ref |
+| `codespine analyze [PATH...] [--open] [--json ...]` | Full audit (terminal summary, offline `--html` / `--open`, `--md`, or `--bundle-dir`) |
+| `codespine diff <BASE.json> <HEAD.json>` | Compare two saved `AnalysisReport` JSON snapshots directly |
+
+---
+
+## 3. Sample Codebase Scans (Commit-Pinned)
+
+Out-of-the-box static scans across six open-source Python repositories (`0` parse errors, zero project code imported or executed):
+
+| Repository & Pinned Commit | Modules (Time) | Debt | Hotspots | Healthy Spines | Zombies | Key Verified Findings |
+| --- | --- | --- | --- | --- | --- | --- |
+| [`encode/httpx` @ `e347fb5`](https://github.com/encode/httpx/tree/e347fb5e93b91f7cf63a575f595f33db8d90fe20) | `23` (`0.3s`) | `0.0` | `0` | `0` *(5 normal)* | `0` | `0.0` debt, zero hotspots, zero false zombies |
+| [`pallets/click` @ `656c391`](https://github.com/pallets/click/tree/656c391b60c93f2cb052967f7e9c66a8d678900d) | `17` (`0.4s`) | `5.4` | `0` | `0` *(6 normal)* | `0` | Zero hotspots, zero false zombies |
+| [`fastapi/fastapi` @ `a11076c`](https://github.com/fastapi/fastapi/tree/a11076c7e22a1d756f3641e7e4a8d8b4b886b229) | `54` (`0.7s`) | `31.5` | `1` | `0` *(44 normal)* | `0` | Surfaces internal `_compat.ModelField` seam (suppressible via `.codespine.toml`); `0` false zombies |
+| [`modelcontextprotocol/python-sdk` @ `643f5e9`](https://github.com/modelcontextprotocol/python-sdk/tree/643f5e9242b1f6012ba713f0e820bca44cacb15e) | `136` (`1.4s`) | `466.8` | `3` | `10` | `5` | Auto-skips generated wire modules; surfaces `Resource`, `Prompt` & `AuthorizationRequest` splits |
+| [`openai/openai-agents-python` @ `f6a4ffb`](https://github.com/openai/openai-agents-python/tree/f6a4ffba148ffb5383be51f3e37232db67352e0c) | `315` (`7.1s`) | `383.7` | `15` | `83` | `13` | Surfaces `RunErrorDetails` vs `RunResultBase`, `FileEntry` key mismatch, `ProcessedResponse` & `SandboxAgent` shadows |
+| [`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150) | `549` (`6.5s`) | `520.6` | `17` | `132` | `2` | Surfaces `UsageMetrics` vs `TokenProcess` lossy roundtrip, `OPENAI_BASE_URL` env split, `TodoItem` copies & `Agent` bloat |
+
+![CodeSpine Quadrant Distribution on crewAI @ a3bed5b](docs/assets/crewai-a3bed5b-dark.png)
+
+---
+
+## 4. How It Works, Configuration & Roadmap
+
+### Double-IR Static Pipeline
+
+```mermaid
+flowchart LR
+  SRC["Source Files & .codespine.toml"] --> FE["AST Frontend (parsers/* — language-specific)"]
+  FE --> IR1["IR 1: CodeFacts (language-agnostic)"]
+  IR1 --> MID["Middle-End (Clustering + Spine x 4-Axis Friction)"]
+  MID --> IR2["IR 2: AnalysisReport & DiffReport"]
+  IR2 --> OUT["CLI (show / check) · Offline HTML · Markdown · Agent JSON Bundle"]
+```
+
+Every discovered data concept (`dataclass`, Pydantic `BaseModel`, `TypedDict`, `NamedTuple`, `attrs`, `msgspec.Struct`, plain data class, cross-function `dict`/DataFrame carrier, or config anchor) is scored along two axes:
+
+- **Spine Score (0–100)** — *Architectural load-bearing weight*: module, component, and entrypoint reachability plus producer/consumer balance. High-spine concepts with near-zero friction become **`HEALTHY_SPINE` (Protected Contracts)**.
+- **Active Friction (0–100)** — Combined across **Split Identity** (`PARALLEL_SHADOWS`, `CROSS_BOUNDARY_REPARSE`), **Contract Leak** (`PRIVATE_BYPASS`, `CONSTRUCTOR_BYPASS`, `CONFIG_SPRAWL`), **Schema Churn** (`SCHEMA_CHURN`), and **Cohesion Bloat** (`COHESION_BLOAT`, `TRIVIAL_CARRIER`).
+
+*(OOP parent/child inheritance hierarchies, shared in-repo base classes, `Enum`/`Protocol`/`ABC` types, `*Service`/`*Client` behavior classes, and codegen files are automatically excluded from false parallel-shadow penalties.)*
+
+### Explicit Configuration (`.codespine.toml`) & Audited Suppressions
+
+```toml
+preset = "default"
+exclude = ["examples/**", "benchmarks/**"]
+components = ["myapp.api.*", "myapp.core.*", "myapp.storage.*"]
+config_modules = ["config", "settings", "cli", "env", "bootstrap"]
+
+[[suppress]]
+concept = "LegacyOrderV1"
+tags = ["PARALLEL_SHADOWS"]
+reason = "Intentional public REST v1 compatibility DTO until v2 migration completes"
+```
+
+Inline suppressions also require a non-empty reason (reasonless suppressions are ignored with a warning, and newly added suppressions are highlighted as `REVIEW REQUIRED` during `codespine check`):
+
+```python
+class OrderV1Response(BaseModel):  # codespine: ignore[PARALLEL_SHADOWS] -- public v1 wire contract
+    ...
+```
+
+### CI Guardrail (GitHub Actions)
+
+```yaml
+- uses: astral-sh/setup-uv@v5
+- run: uvx codespine check --base origin/main
+```
+
+### Honest Limitations & Roadmap
+
+- **Heuristic static analysis**: `codespine` never imports or executes your code. `representation_debt` and friction scores are calibrated for **same-repository before/after tracking**, not absolute cross-repository rankings. Dynamic `getattr`, runtime monkey-patching, and heavy metaclass code synthesis remain outside static AST visibility.
+- **Roadmap**:
+  - **MCP Server**: Native MCP integration with incremental in-memory `CodeFacts` caching so coding agents can query Data Spines, concept schemas, and drift checks as low-latency structured tools.
+  - **Core Engine Optimization**: Deeper static precision (cross-attribute dataflow, ORM/framework idioms) and faster incremental analysis on large monorepos.
+  - **Multi-Language Support**: Extending language-specific AST frontends (e.g., TypeScript, Go, Rust) onto the language-agnostic `CodeFacts` middle-end and diff workflow.
+
+## License
+
+[MIT](LICENSE) © 2026 eiphy

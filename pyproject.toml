@@ -1,0 +1,63 @@
+[project]
+name = "codespine"
+version = "0.1.0"
+description = "Extract core Data Spines, measure representation quality, prevent AI coding agent drift, and benchmark agent code quality via zero-dependency static AST."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "eiphy", email = "eiphnix@gmail.com" },
+]
+requires-python = ">=3.12"
+dependencies = []
+keywords = [
+    "static-analysis",
+    "ast",
+    "architecture",
+    "coding-agent",
+    "code-quality",
+    "data-modeling",
+    "python",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/eiphy/codespine"
+Repository = "https://github.com/eiphy/codespine"
+Issues = "https://github.com/eiphy/codespine/issues"
+
+[project.scripts]
+codespine = "codespine.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10",
+    "ruff>=0.15",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.0,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+source-exclude = ["docs/assets/**"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

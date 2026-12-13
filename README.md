@@ -54,10 +54,14 @@ Data concept drift is a pervasive structural problem as codebases grow — espec
 
 ## 1. Quick Start (30 Seconds)
 
-### Install (or run instantly via `uvx`)
+### Install (PyPI or directly from GitHub)
 
 ```bash
-uv tool install codespine
+# From PyPI (installs the `codespine` CLI)
+uv tool install codespine-core
+
+# Or directly from GitHub
+uv tool install git+https://github.com/eiphy/codespine
 ```
 
 ### Wire into your Coding Agent (`init` -> paste 1 prompt)
@@ -89,8 +93,9 @@ Your `CLAUDE.md` / `AGENTS.md` guardrail block is three concise rules:
 
 ```bash
 codespine analyze --open
-# Or zero-install one-liner on any Python repo:
-uvx codespine analyze --open
+# Or zero-install one-liner via uvx (PyPI or GitHub):
+uvx --from codespine-core codespine analyze --open
+uvx --from git+https://github.com/eiphy/codespine codespine analyze --open
 ```
 
 Renders a single-file offline interactive HTML dashboard to your system temp directory and opens it in your browser — leaving zero untracked files in your Git working tree.
@@ -194,7 +199,7 @@ class OrderV1Response(BaseModel):  # codespine: ignore[PARALLEL_SHADOWS] -- publ
 
 ```yaml
 - uses: astral-sh/setup-uv@v5
-- run: uvx codespine check --base origin/main
+- run: uvx --from codespine-core codespine check --base origin/main
 ```
 
 ### Honest Limitations & Roadmap

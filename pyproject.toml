@@ -1,5 +1,5 @@
 [project]
-name = "codespine"
+name = "codespine-core"
 version = "0.1.0"
 description = "Extract core Data Spines, measure representation quality, prevent AI coding agent drift, and benchmark agent code quality via zero-dependency static AST."
 readme = "README.md"
@@ -49,6 +49,7 @@ requires = ["uv_build>=0.9.0,<0.12.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
+module-name = "codespine"
 source-exclude = ["docs/assets/**"]
 
 [tool.ruff]

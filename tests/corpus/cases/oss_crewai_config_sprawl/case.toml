@@ -1,0 +1,14 @@
+id = "oss_crewai_config_sprawl"
+title = "Scattered environment reads with diverging defaults"
+category = "oss_pattern"
+description = "Multiple business packages read the same environment variable directly with conflicting fallback URLs."
+inspired_by = "crewAI scattered OPENAI_BASE_URL / OPENAI_API_BASE reads"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "LLM_ENDPOINT_URL"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "present"
+status = "active"
+rationale = "Three business components read LLM_ENDPOINT_URL directly with conflicting default values."

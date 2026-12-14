@@ -1,0 +1,65 @@
+id = "zone_quadrants_and_healthy_spine"
+title = "Quadrant partitioning across healthy_spine, refactor_hotspot, local_friction, normal, and zombie"
+category = "zone"
+description = "Exercises all five ConceptZone quadrants and HEALTHY_SPINE positive/negative tagging."
+inspired_by = "Spine Score x 4-Axis Friction quadrant model"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "CoreEnvelope"
+match_by = "shell_name"
+tag = "HEALTHY_SPINE"
+expect = "present"
+status = "active"
+rationale = "High cross-component reach with zero friction promotes CoreEnvelope to HEALTHY_SPINE."
+
+[[tag_assertions]]
+concept = "ShadowedInvoice"
+match_by = "shell_name"
+tag = "HEALTHY_SPINE"
+expect = "absent"
+status = "active"
+rationale = "High friction from parallel twin keeps ShadowedInvoice out of HEALTHY_SPINE."
+
+[[tag_assertions]]
+concept = "MinorTag"
+match_by = "shell_name"
+tag = "HEALTHY_SPINE"
+expect = "absent"
+status = "active"
+rationale = "Low-fan-in local contract stays below the healthy spine threshold."
+
+[[zone_assertions]]
+concept = "CoreEnvelope"
+match_by = "shell_name"
+expected_zone = "healthy_spine"
+status = "active"
+rationale = "CoreEnvelope spans 5 components and entrypoint with 0.0 friction."
+
+[[zone_assertions]]
+concept = "ShadowedInvoice"
+match_by = "shell_name"
+expected_zone = "refactor_hotspot"
+status = "active"
+rationale = "ShadowedInvoice has high spine reach and parallel shadow friction >= 20."
+
+[[zone_assertions]]
+concept = "LocalSlip"
+match_by = "shell_name"
+expected_zone = "local_friction"
+status = "active"
+rationale = "LocalSlip has low spine reach (< 45) and constructor bypass friction >= 20."
+
+[[zone_assertions]]
+concept = "MinorTag"
+match_by = "shell_name"
+expected_zone = "normal"
+status = "active"
+rationale = "MinorTag has modest reach and zero friction."
+
+[[zone_assertions]]
+concept = "DeadContract"
+match_by = "shell_name"
+expected_zone = "zombie"
+status = "active"
+rationale = "DeadContract is an unreferenced explicit record."

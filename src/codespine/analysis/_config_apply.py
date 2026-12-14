@@ -82,7 +82,6 @@ def expand_and_apply_config(
                     and tf.name.endswith(BEHAVIOR_CLASS_SUFFIXES)
                     and not inherits_behavior
                     and (tf.kind in {"record", "mapping_schema"} or tf.method_count == 0)
-                    and not (tf.method_count >= 3 and tf.method_count > len(tf.fields))
                 )
                 if (orig is not None and orig.suffix_behavior_only) or demoted_by_default_suffix:
                     tf = replace(tf, role="data")

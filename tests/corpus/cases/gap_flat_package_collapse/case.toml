@@ -1,0 +1,22 @@
+id = "gap_flat_package_collapse"
+title = "Flat package boundary and module-based cohesion behavior"
+category = "rule_pair"
+description = "Without explicit components, a single-level package treats same-package _internal imports as valid package collaboration while detecting COHESION_BLOAT across 4 disjoint reader modules."
+inspired_by = "flat-package topology normalization"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "SecretCredential"
+match_by = "shell_name"
+tag = "PRIVATE_BYPASS"
+expect = "absent"
+status = "active"
+rationale = "Without explicit components, same-package _internal imports are valid intra-package collaboration and must not trigger PRIVATE_BYPASS."
+
+[[tag_assertions]]
+concept = "FlatGodContext"
+match_by = "shell_name"
+tag = "COHESION_BLOAT"
+expect = "present"
+status = "active"
+rationale = "Four independent reader modules touching disjoint slices of a 16-field model trigger COHESION_BLOAT even in a flat package."

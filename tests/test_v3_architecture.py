@@ -165,6 +165,12 @@ from god_pkg.context import GodContext
 def use_gamma(ctx: GodContext) -> str:
     return ctx.f11 + ctx.f12
 """,
+            "comp_delta/d.py": """
+from god_pkg.context import GodContext
+
+def use_delta(ctx: GodContext) -> str:
+    return ctx.f14 + ctx.f15
+""",
             # 5. Cohesive 15-field config: shared core fields read across 3 components -> bloat == 0
             "cfg_pkg/settings.py": """
 from dataclasses import dataclass

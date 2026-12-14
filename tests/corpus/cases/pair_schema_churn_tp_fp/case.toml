@@ -1,0 +1,22 @@
+id = "pair_schema_churn_tp_fp"
+title = "SCHEMA_CHURN true positive column rename vs additive derive guard"
+category = "rule_pair"
+description = "Cross-module table pipeline replacing column px with price triggers SCHEMA_CHURN; additive derive stays clean."
+inspired_by = "SCHEMA_CHURN rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "normalize_quotes"
+match_by = "shell_name"
+tag = "SCHEMA_CHURN"
+expect = "present"
+status = "active"
+rationale = "select(col('px').alias('price'), 'qty') drops the original column name."
+
+[[tag_assertions]]
+concept = "augment_bars"
+match_by = "shell_name"
+tag = "SCHEMA_CHURN"
+expect = "absent"
+status = "active"
+rationale = "with_columns preserves original columns and must not trigger SCHEMA_CHURN."

@@ -1,0 +1,26 @@
+id = "pair_bypass_bloat_topology"
+title = "Private bypass and cohesion bloat across multi-subpackage and flat-package layouts"
+description = "Identical private import and 16-field disjointly read model under subpackages vs a single flat package without explicit components."
+min_modules = 1
+
+[[pair_checks]]
+concept = "SecretToken"
+match_by = "shell_name"
+expected_multi_tags = ["PRIVATE_BYPASS"]
+expected_multi_zone = "normal"
+expected_flat_tags = []
+expected_flat_zone = "normal"
+max_spine_delta = 1.0
+flat_status = "active"
+rationale = "Without explicit components, cross-subpackage imports trigger PRIVATE_BYPASS while same-package _internal imports remain valid collaboration, with matching spine_score."
+
+[[pair_checks]]
+concept = "WorkspaceContext"
+match_by = "shell_name"
+expected_multi_tags = ["COHESION_BLOAT"]
+expected_multi_zone = "normal"
+expected_flat_tags = ["COHESION_BLOAT"]
+expected_flat_zone = "normal"
+max_spine_delta = 1.0
+flat_status = "active"
+rationale = "COHESION_BLOAT groups by objective module_id (>= 4 modules) when components are unset, matching across multi and flat layouts."

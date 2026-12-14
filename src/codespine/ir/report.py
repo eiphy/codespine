@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Literal, cast
 
 from codespine.ir._primitives import (
     expect_float as _expect_float,
@@ -96,6 +96,8 @@ from codespine.ir.facts import ParseError
 from codespine.ir.health import HealthSummary, compute_health_summary
 
 REPORT_SCHEMA_VERSION = "codespine-report/v4"
+ComponentMode = Literal["explicit", "none"]
+_COMPONENT_MODES: frozenset[str] = frozenset({"explicit", "none"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +248,7 @@ class AnalysisReport:
     config_ingress: tuple[ConfigIngressSummary, ...] = ()
     scope_warnings: tuple[str, ...] = ()
     health: HealthSummary | None = None
+    component_mode: ComponentMode = "none"
 
     def __post_init__(self) -> None:
         if self.health is None:
@@ -266,6 +269,7 @@ class AnalysisReport:
             "config_ingress": [ci.to_dict() for ci in self.config_ingress],
             "scope_warnings": list(self.scope_warnings),
             "health": resolved_health.to_dict(),
+            "component_mode": self.component_mode,
         }
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -291,6 +295,11 @@ class AnalysisReport:
             if raw_health is not None
             else compute_health_summary(concepts)
         )
+        component_mode = _expect_str(
+            data.get("component_mode", "none"), "AnalysisReport.component_mode"
+        )
+        if component_mode not in _COMPONENT_MODES:
+            raise ValueError(f"AnalysisReport.component_mode invalid: {component_mode!r}")
         return cls(
             schema_version=schema_version,
             targets=_expect_str_tuple(data.get("targets", ()), "AnalysisReport.targets"),
@@ -325,6 +334,7 @@ class AnalysisReport:
                 data.get("scope_warnings", ()), "AnalysisReport.scope_warnings"
             ),
             health=health,
+            component_mode=cast(ComponentMode, component_mode),
         )
 
     @classmethod

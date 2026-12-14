@@ -1,0 +1,34 @@
+id = "oss_library_public_api_no_false_zombies"
+title = "Pure library mode public API with zero hotspots and zero zombies"
+category = "oss_pattern"
+description = "Library package with no CLI entrypoint keeps public API models and mixins free of zombie/island noise."
+inspired_by = "httpx / click / requests library scans"
+min_modules = 1
+
+[summary_bounds]
+max_hotspots = 0
+max_zombies = 0
+
+[[tag_assertions]]
+concept = "RequestOptions"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "Public dataclasses in library mode represent exported API contracts."
+
+[[tag_assertions]]
+concept = "TransportLimits"
+match_by = "shell_name"
+tag = "UNREACHABLE_ISLAND"
+expect = "absent"
+status = "active"
+rationale = "No executable entrypoint exists, so unreachable island gating remains disabled."
+
+[[tag_assertions]]
+concept = "SessionMixin"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "Behavior mixin classes are excluded from data concepts."

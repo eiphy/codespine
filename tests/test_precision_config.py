@@ -221,10 +221,10 @@ def read_{name}(root: Path) -> dict:
     details = {s.detail for s in concept.friction_sites if s.kind == "config_sprawl"}
     # Wording counts all reading modules and separately those outside dedicated modules.
     assert details == {
-        "Config `pipeline_spec.json` read directly in 3 module(s) across 3 components "
+        "Config `pipeline_spec.json` read directly in 3 module(s) "
         "(2 outside dedicated config modules)"
     }
-    assert not any("across 3 components outside dedicated" in d for d in details)
+    assert not any("components" in d for d in details)
 
 
 def test_written_runtime_artifacts_do_not_trigger_reparse_or_sprawl(tmp_path: Path) -> None:

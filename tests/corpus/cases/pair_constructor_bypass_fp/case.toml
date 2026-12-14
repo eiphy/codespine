@@ -1,0 +1,22 @@
+id = "pair_constructor_bypass_fp"
+title = "CONSTRUCTOR_BYPASS false positive guard for factory and serialization"
+category = "rule_pair"
+description = "Clean dataclass with from_dict/to_dict methods and typed factory callers emits zero bypass friction."
+inspired_by = "CONSTRUCTOR_BYPASS rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "InvoiceRecord"
+match_by = "shell_name"
+tag = "CONSTRUCTOR_BYPASS"
+expect = "absent"
+status = "active"
+rationale = "Typed domain construction and standard serialization methods are clean."
+
+[[tag_assertions]]
+concept = "InvoiceRecord"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "Explicit field access inside from_dict/to_dict must not emit carrier shadows."

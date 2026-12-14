@@ -1,0 +1,14 @@
+id = "oss_crewai_parallel_roundtrip"
+title = "Parallel token counter roundtrip and streaming dict shadow"
+category = "oss_pattern"
+description = "Canonical 7-field BaseModel with a lossy 5-field twin and a streaming raw-dict shadow."
+inspired_by = "crewAI UsageMetrics / TokenProcess / provider dict shadow"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "UsageMetrics"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "UsageMetrics shares overlapping counter fields with TokenAccumulator and provider raw dicts."

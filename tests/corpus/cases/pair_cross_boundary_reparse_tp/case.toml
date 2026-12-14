@@ -1,0 +1,14 @@
+id = "pair_cross_boundary_reparse_tp"
+title = "CROSS_BOUNDARY_REPARSE true positive across multiple components"
+category = "rule_pair"
+description = "Two separate business components independently read and parse the same external YAML config."
+inspired_by = "CROSS_BOUNDARY_REPARSE rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "configs/billing_rules.yaml"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "present"
+status = "active"
+rationale = "Both pricing and payout components parse configs/billing_rules.yaml independently."

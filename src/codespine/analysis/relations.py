@@ -20,13 +20,14 @@ from codespine.analysis._models import (
     COHESION_MIN_COMPONENTS,
     COHESION_MIN_FIELDS,
     COHESION_MIN_FUNCTIONS,
+    COHESION_MIN_MODULES,
     IGNORED_ALIASES,
     ClusterShell,
     ClusterSite,
     ConceptCluster,
     UnionFind,
+    encapsulation_boundary,
     jaccard,
-    module_component_id,
     resolve_callee_fn,
     resolve_type_ref,
 )
@@ -311,8 +312,11 @@ def _score_orthogonal_slices(
     file_path: str,
     line: int,
     symbol: str,
+    use_explicit: bool = False,
 ) -> tuple[float, tuple[ClusterSite, ...]]:
-    if len(comp_reads) < COHESION_MIN_COMPONENTS or len(fn_reads) < COHESION_MIN_FUNCTIONS:
+    min_groups = COHESION_MIN_COMPONENTS if use_explicit else COHESION_MIN_MODULES
+    group_label = "components" if use_explicit else "modules"
+    if len(comp_reads) < min_groups or len(fn_reads) < COHESION_MIN_FUNCTIONS:
         return 0.0, ()
 
     mean_read_ratio = sum(len(r) / n_fields for r in fn_reads.values()) / len(fn_reads)
@@ -346,7 +350,7 @@ def _score_orthogonal_slices(
         symbol=symbol,
         kind="cohesion_bloat",
         detail=(
-            f"Low cohesion across {len(comp_reads)} components/{len(fn_reads)} readers "
+            f"Low cohesion across {len(comp_reads)} {group_label}/{len(fn_reads)} readers "
             f"({n_fields} fields, mean_ratio={mean_read_ratio:.2f}, "
             f"pair_jaccard={mean_pair_jaccard:.2f}): {slices_preview}"
         ),
@@ -417,6 +421,7 @@ def compute_typed_usage_and_bloat(
     merged_carrier_write_sites: Sequence[tuple[str, int, str, set[str]]] = (),
     read_index: TypedReadIndex | None = None,
     lineage: InheritanceLineage | None = None,
+    explicit_components: Sequence[str] = (),
 ) -> tuple[FieldUsageSummary, float, tuple[ClusterSite, ...]]:
     """Compute typed field-usage ledger and Axis-4 cohesion bloat (slices + carrier dead keys)."""
 
@@ -451,14 +456,20 @@ def compute_typed_usage_and_bloat(
     has_record_to_mapping = (root in idx.record_to_mapping_roots) or any(
         fq.startswith(own_prefixes) for fq in idx.record_to_mapping_fns
     )
-    for fq, comp_id, raw_attrs in idx.reads_by_root.get(root, ()):
+    mod_by_id = {m.module_id: m for m in facts.modules} if explicit_components else {}
+    for fq, comp_id, mod_id, raw_attrs in idx.reads_by_root.get(root, ()):
         if fq.startswith(own_prefixes):
             continue
         read_attrs = raw_attrs & concept_fields
         if not read_attrs:
             continue
         fn_reads.setdefault(fq, set()).update(read_attrs)
-        comp_reads[comp_id].update(read_attrs)
+        grp_key = (
+            encapsulation_boundary(mod_by_id[mod_id], explicit_components=explicit_components)
+            if (explicit_components and mod_id in mod_by_id)
+            else (comp_id if explicit_components else mod_id)
+        )
+        comp_reads[grp_key].update(read_attrs)
         for fname in read_attrs:
             readers_by_field[fname].add(fq)
 
@@ -497,19 +508,11 @@ def compute_typed_usage_and_bloat(
         )
     )
     combined_serial_only = tuple(sorted(set(serialized_only_fields) | set(c_serial_only)))
-    usage = FieldUsageSummary(
-        unused_fields=unused_fields,
-        serialized_only_fields=combined_serial_only,
-        low_use_fields=low_use_fields,
-        write_only_keys=wo_keys,
-        unbacked_read_keys=ub_keys,
-    )
-
+    usage = FieldUsageSummary(unused_fields, combined_serial_only, low_use_fields, wo_keys, ub_keys)
     if primary_shell.type_fact.is_private:
         return usage, 0.0, ()
 
-    slice_score = 0.0
-    slice_sites: tuple[ClusterSite, ...] = ()
+    slice_score, slice_sites = 0.0, ()
     if len(concept_fields) >= COHESION_MIN_FIELDS:
         slice_score, slice_sites = _score_orthogonal_slices(
             len(concept_fields),
@@ -518,6 +521,7 @@ def compute_typed_usage_and_bloat(
             file_path=primary_shell.file_path,
             line=primary_shell.line,
             symbol=primary_shell.name,
+            use_explicit=bool(explicit_components),
         )
 
     total = round(min(15.0, slice_score + carrier_dead_score), 2)
@@ -529,6 +533,8 @@ def enrich_carrier_clusters(
     clusters: Sequence[ConceptCluster],
     member_groups_by_cid: Mapping[str, Sequence[WeakCarrierNode]],
     is_test_fn_mod: Mapping[str, bool],
+    *,
+    explicit_components: Sequence[str] = (),
 ) -> list[ConceptCluster]:
     """Attach FieldUsageSummary and Axis-4 bloat scores onto standalone carrier clusters."""
 
@@ -550,7 +556,12 @@ def enrich_carrier_clusters(
                 write_sites.append((m.mod.file_path, ln, m.fn.name, {k}))
             if not is_test_fn_mod.get(m.mod.module_id, False) and m.read_keys:
                 fn_reads[m.fn.qualified_name].update(m.read_keys)
-                comp_reads[module_component_id(m.mod)].update(m.read_keys)
+                grp_key = (
+                    encapsulation_boundary(m.mod, explicit_components=explicit_components)
+                    if explicit_components
+                    else m.mod.module_id
+                )
+                comp_reads[grp_key].update(m.read_keys)
 
         wo_keys, serial_only_keys, ub_keys, dead_score, dead_sites = _compute_carrier_key_usage(
             written_keys=written_keys,
@@ -559,45 +570,34 @@ def enrich_carrier_clusters(
             is_serialized_sink=cluster.carrier_is_serialized_sink,
             write_sites=write_sites,
         )
-        usage = FieldUsageSummary(
-            serialized_only_fields=serial_only_keys,
-            write_only_keys=wo_keys,
-            unbacked_read_keys=ub_keys,
-        )
-
-        trivial_score = 0.0
-        trivial_sites: tuple[ClusterSite, ...] = ()
-        slice_score = 0.0
-        slice_sites: tuple[ClusterSite, ...] = ()
+        usage = FieldUsageSummary((), serial_only_keys, (), wo_keys, ub_keys)
+        trivial_score, trivial_sites, slice_score, slice_sites = 0.0, (), 0.0, ()
         first_sh = cluster.shells[0] if cluster.shells else None
         if cluster.is_trivial_carrier and first_sh is not None:
-            trivial_score = round(
-                min(12.0, 8.0 + 1.0 * max(0, len(cluster.touched_functions) - 2)), 2
-            )
+            trivial_score = round(min(12.0, 8.0 + max(0, len(cluster.touched_functions) - 2)), 2)
             only_key = next(iter(written_keys | read_keys), cluster.canonical_name)
+            detail = (
+                f"Single-key wrapper carrier `{only_key}` crosses "
+                f"{len(cluster.touched_functions)} function(s) across "
+                f"{len(cluster.touched_modules)} module(s)"
+            )
             trivial_sites = (
                 ClusterSite(
-                    file_path=first_sh.file_path,
-                    line=first_sh.line,
-                    symbol=cluster.canonical_name,
-                    kind="trivial_carrier",
-                    detail=(
-                        f"Single-key wrapper carrier `{only_key}` crosses "
-                        f"{len(cluster.touched_functions)} function(s) across "
-                        f"{len(cluster.touched_modules)} module(s)"
-                    ),
+                    first_sh.file_path,
+                    first_sh.line,
+                    cluster.canonical_name,
+                    "trivial_carrier",
+                    detail,
                 ),
             )
         elif not cluster.carrier_has_dynamic_key and first_sh is not None:
             public_keys = {k for k in (written_keys | read_keys) if not k.startswith("_")}
             if len(public_keys) >= COHESION_CARRIER_MIN_KEYS:
                 scoped_fn = {
-                    fq: keys & public_keys for fq, keys in fn_reads.items() if keys & public_keys
+                    fq: ks & public_keys for fq, ks in fn_reads.items() if ks & public_keys
                 }
                 scoped_comp = {
-                    cid: keys & public_keys
-                    for cid, keys in comp_reads.items()
-                    if keys & public_keys
+                    cid: ks & public_keys for cid, ks in comp_reads.items() if ks & public_keys
                 }
                 slice_score, slice_sites = _score_orthogonal_slices(
                     len(public_keys),
@@ -606,6 +606,7 @@ def enrich_carrier_clusters(
                     file_path=first_sh.file_path,
                     line=first_sh.line,
                     symbol=cluster.canonical_name,
+                    use_explicit=bool(explicit_components),
                 )
 
         total_bloat = round(min(15.0, slice_score + dead_score + trivial_score), 2)

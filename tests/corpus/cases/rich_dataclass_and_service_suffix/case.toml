@@ -1,0 +1,22 @@
+id = "rich_dataclass_and_service_suffix"
+title = "Rich dataclass value object vs behavior-suffixed dataclass service"
+category = "rule_pair"
+description = "A rich @dataclass value object with 4 pure domain methods stays role=data while a @dataclass class *Service with non-serialization methods stays role=behavior."
+inspired_by = "explicit data marker precedence with behavior suffix guard"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "PriceQuote"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "PriceQuote stays role=data despite 4 domain methods and merges with its parallel twin LedgerQuote."
+
+[[tag_assertions]]
+concept = "OrderService"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "OrderService hits BEHAVIOR_CLASS_SUFFIXES with non-serialization methods and remains excluded as role=behavior."

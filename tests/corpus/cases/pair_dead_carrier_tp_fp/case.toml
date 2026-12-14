@@ -1,0 +1,22 @@
+id = "pair_dead_carrier_tp_fp"
+title = "DEAD_CARRIER true positive write-only dict vs read_unknown dynamic sink"
+category = "rule_pair"
+description = "Cross-module dict whose consumer ignores all keys triggers DEAD_CARRIER; dynamic items() sink stays clean."
+inspired_by = "DEAD_CARRIER rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "build_dead_stats"
+match_by = "shell_name"
+tag = "DEAD_CARRIER"
+expect = "present"
+status = "active"
+rationale = "Dict keys hits/misses/ratio are written and passed across modules with zero reads."
+
+[[tag_assertions]]
+concept = "build_live_manifest"
+match_by = "shell_name"
+tag = "DEAD_CARRIER"
+expect = "absent"
+status = "active"
+rationale = "Consumer iterates artifacts.items(), marking the carrier read_unknown rather than dead."

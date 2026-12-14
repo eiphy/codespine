@@ -41,6 +41,7 @@ from codespine.analysis._models import (
     build_serialization_qnames,
     build_type_resolver,
     detect_hub_barriers,
+    encapsulation_boundary,
     is_test_module,
     match_target_param,
     module_component_id,
@@ -274,6 +275,7 @@ def _assemble_typed_cluster(
     read_index: TypedReadIndex | None = None,
     lineage: InheritanceLineage | None = None,
     unmerged_parallel_peers: Mapping[str, tuple[str, ...]] | None = None,
+    explicit_components: Sequence[str] = (),
 ) -> ConceptCluster:
     typed_shells = state.groups[root]
     typed_with_reach = [
@@ -387,6 +389,7 @@ def _assemble_typed_cluster(
         merged_carrier_write_sites=(merged_carrier_info.write_sites if merged_carrier_info else ()),
         read_index=read_index,
         lineage=lineage,
+        explicit_components=explicit_components,
     )
     return ConceptCluster(
         concept_id=f"typed:{primary.identifier}",
@@ -444,6 +447,7 @@ def _build_typed_clusters(
     lineage: InheritanceLineage | None = None,
     parse_points: Mapping[str, list[AnchorReadSite]] | None = None,
     unmerged_parallel_peers: Mapping[str, tuple[str, ...]] | None = None,
+    explicit_components: Sequence[str] = (),
 ) -> tuple[
     list[ConceptCluster],
     dict[str, str],
@@ -455,6 +459,8 @@ def _build_typed_clusters(
     for qname, shell in by_qname.items():
         groups[uf.find(qname)].append(shell)
 
+    mod_by_id = {m.module_id: m for m in facts.modules}
+    exp_comps = tuple(explicit_components)
     state = _ClusterState(
         uf=uf,
         groups=groups,
@@ -467,13 +473,20 @@ def _build_typed_clusters(
         fn_by_name=fn_by_name,
         var_to_root=var_to_root,
         hub_barriers=hub_barriers,
-        mod_by_id={m.module_id: m for m in facts.modules},
+        mod_by_id=mod_by_id,
         mod_is_test_map={
             m.module_id: is_test_module(m.file_path, m.module_id) for m in facts.modules
         },
         shell_mods_map={root: {sh.module_id for sh in shs} for root, shs in groups.items()},
-        shell_pkgs_map={root: {sh.package_id for sh in shs} for root, shs in groups.items()},
-        shell_comps_map={root: {sh.component_id for sh in shs} for root, shs in groups.items()},
+        explicit_components=exp_comps,
+        shell_bounds_map={
+            root: {
+                encapsulation_boundary(mod_by_id[sh.module_id], explicit_components=exp_comps)
+                for sh in shs
+                if sh.module_id in mod_by_id
+            }
+            for root, shs in groups.items()
+        },
         reexports=reexports,
         serial_fn_qnames=build_serialization_qnames(facts),
     )
@@ -544,6 +557,7 @@ def _build_typed_clusters(
             read_index=read_index,
             lineage=lineage,
             unmerged_parallel_peers=unmerged_parallel_peers,
+            explicit_components=exp_comps,
         )
         root_to_cluster_id[root] = cluster.concept_id
         clusters.append(cluster)
@@ -563,6 +577,7 @@ def cluster_concepts(
     """Cluster CodeFacts into ConceptClusters with polymorphic shells & relations."""
 
     reexports = build_reexport_index(facts)
+    explicit_components = config.components if config is not None else ()
     facts, lineage = expand_and_apply_config(facts, reexports=reexports, config=config)
     by_qname, by_name, excluded_non_data = build_type_resolver(facts)
     fn_by_qname, fn_by_name = build_function_index(facts)
@@ -633,6 +648,7 @@ def cluster_concepts(
         lineage=lineage,
         parse_points=parse_points,
         unmerged_parallel_peers=unmerged_parallel_peers,
+        explicit_components=explicit_components,
     )
     typed_with_relations = attach_layered_projections(
         typed_clusters,
@@ -653,7 +669,12 @@ def cluster_concepts(
     member_groups_by_cid = {
         f"carrier:{members[0].key}": members for members in unmerged_carriers if members
     }
-    weak_enriched = enrich_carrier_clusters(weak_clusters, member_groups_by_cid, mod_is_test)
+    weak_enriched = enrich_carrier_clusters(
+        weak_clusters,
+        member_groups_by_cid,
+        mod_is_test,
+        explicit_components=explicit_components,
+    )
     weak_with_reach: list[ConceptCluster] = []
     for c in weak_enriched:
         if c.primary_kind == "carrier":

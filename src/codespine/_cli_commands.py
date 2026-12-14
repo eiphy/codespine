@@ -134,6 +134,7 @@ def resolve_git_base_report(
             md_token_budget=options.md_token_budget,
             config_path=None,
             no_config=options.no_config,
+            ignore_components=options.ignore_components,
             config=base_config,
         )
         _facts, base_report = analyze_paths(existing_mapped, base_options)
@@ -163,6 +164,7 @@ def run_show(args: argparse.Namespace) -> int:
             include_generated=bool(args.include_generated),
             config_path=args.config,
             no_config=bool(args.no_config),
+            ignore_components=bool(args.ignore_components),
         )
         _facts, report = analyze_paths(targets, options)
     except (ConfigError, TargetPathError, ValueError, OSError) as exc:
@@ -207,6 +209,7 @@ def run_check(args: argparse.Namespace) -> int:
             md_token_budget=args.md_token_budget,
             config_path=args.config,
             no_config=bool(args.no_config),
+            ignore_components=bool(args.ignore_components),
         )
         _facts, report = analyze_paths(targets, options)
     except (GateRuleError, ConfigError, TargetPathError, ValueError, OSError) as exc:

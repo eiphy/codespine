@@ -531,6 +531,13 @@ class MethodHeavyWorker:
 
     def step_three(self) -> str:
         return self.item_id
+
+@dataclass
+class MethodHeavyService:
+    endpoint_url: str
+
+    def call_one(self) -> str:
+        return self.endpoint_url
 """,
         encoding="utf-8",
     )
@@ -558,7 +565,8 @@ class MethodHeavyWorker:
     assert types_by_name["PrivateOnlyService"].role == "behavior"
     assert types_by_name["OrdersAPI"].role == "behavior"
     assert types_by_name["EventRouter"].role == "behavior"
-    assert types_by_name["MethodHeavyWorker"].role == "behavior"
+    assert types_by_name["MethodHeavyWorker"].role == "data"
+    assert types_by_name["MethodHeavyService"].role == "behavior"
 
     funcs = {fn.name: fn for fn in mod.functions}
     assert funcs["_parse_collector"].is_constructor_for == "acme.sub.module.CapitalFlow"

@@ -1,0 +1,14 @@
+id = "gap_rich_domain_dataclass"
+title = "Rich domain dataclass preserved as data concept"
+category = "rule_pair"
+description = "Dataclass value object with 3 fields and 4 pure domain methods stays role=data and participates in PARALLEL_SHADOWS clustering."
+inspired_by = "rich domain value-object classification"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "MoneyAmount"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "Explicit @dataclass marker takes precedence over method count heuristics, so MoneyAmount merges with its parallel twin."

@@ -754,6 +754,12 @@ from models import GodObj
 def r3(g: GodObj) -> str:
     return g.f09
 """,
+            "comp_d/use.py": """
+from models import GodObj
+
+def r4(g: GodObj) -> str:
+    return g.f12
+""",
         },
     )
 

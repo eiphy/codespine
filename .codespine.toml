@@ -1,0 +1,19 @@
+# codespine configuration (explicit architecture boundaries & audited suppressions)
+# Any list key set here replaces that key's default list completely (no hidden merging).
+
+preset = "default"
+
+exclude = [
+  "docs/**",
+  "examples/**",
+  "benchmarks/**",
+]
+
+components = [
+  "codespine.ir.*",
+  "codespine.parsers.*",
+  "codespine.analysis.*",
+  "codespine.compare.*",
+  "codespine.renderers.*",
+  "codespine.*",
+]

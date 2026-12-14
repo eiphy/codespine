@@ -459,6 +459,7 @@ class BundleRenderer:
         index_payload: dict[str, object] = {
             "schema_version": BUNDLE_INDEX_SCHEMA_VERSION,
             "targets": [_to_posix(t) for t in report.targets],
+            "component_mode": report.component_mode,
             "scope_warnings": list(report.scope_warnings),
             "stats": report.stats.to_dict(),
             "zone_counts": {

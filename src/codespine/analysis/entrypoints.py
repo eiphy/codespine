@@ -374,7 +374,7 @@ def _trace_uncrystallized_carrier_sprawl(
     hub_barriers: frozenset[str] = frozenset(),
     written_config_keys: frozenset[str] = frozenset(),
 ) -> dict[str, list[FrictionSite]]:
-    """Trace raw ConfigReadFact dict/var flows into cross-component carrier[...] concepts."""
+    """Trace raw ConfigReadFact dict/var flows into cross-module carrier[...] concepts."""
 
     tainted_vars: dict[tuple[str, str], tuple[ModuleFacts, ConfigReadFact]] = {}
     tainted_returns: dict[str, tuple[ModuleFacts, ConfigReadFact]] = {}
@@ -468,8 +468,10 @@ def _trace_uncrystallized_carrier_sprawl(
                     _taint((fq, edge.source), prov)
 
     carrier_hits: dict[str, list[FrictionSite]] = defaultdict(list)
+    mod_is_test = {m.module_id: is_test_module(m.file_path, m.module_id) for m in facts.modules}
     for c in clusters:
-        if c.primary_kind != "carrier" or len(c.touched_components) < 2:
+        non_test_mods = [m for m in c.touched_modules if not mod_is_test.get(m, False)]
+        if c.primary_kind != "carrier" or len(non_test_mods) < 2:
             continue
         mapping_shells = [
             sh for sh in c.shells if sh.shell_kind == "carrier" and sh.detail_kind == "mapping"
@@ -494,15 +496,15 @@ def _trace_uncrystallized_carrier_sprawl(
                 seen_loc.add(loc_key)
                 detail = (
                     f"Uncrystallized config `{cr.key}` flows across "
-                    f"{len(c.touched_components)} components via `{c.canonical_name}`"
+                    f"{len(non_test_mods)} modules via `{c.canonical_name}`"
                 )
                 carrier_hits[c.concept_id].append(
                     FrictionSite(src_mod.file_path, cr.line, cr.key, "config_sprawl", detail)
                 )
         for sh in mapping_shells:
-            detail = (
-                f"Component `{sh.component_id}` consumes raw config carrier `{c.canonical_name}`"
-            )
+            if mod_is_test.get(sh.module_id, False):
+                continue
+            detail = f"Module `{sh.module_id}` consumes raw config carrier `{c.canonical_name}`"
             carrier_hits[c.concept_id].append(
                 FrictionSite(sh.file_path, sh.line, sh.name, "config_sprawl", detail)
             )
@@ -581,7 +583,6 @@ def _evaluate_config_ingress(
 
     for (source_kind, key, comp_scope), obs in sorted(grouped_reads.items()):
         sorted_obs = sorted(obs, key=lambda item: (item[0].file_path, item[1].line))
-        comps_set = {module_component_id(m) for m, _ in sorted_obs}
         non_ded_mods = {m.module_id for m, _ in sorted_obs if not dedicated_mods.get(m.module_id)}
         default_reps = [
             cr.default_repr
@@ -600,11 +601,9 @@ def _evaluate_config_ingress(
             source_kind == "config_file" and normalize_config_key(key) in written_config_keys
         )
         is_conflict = is_named_env and len(non_none_defaults) >= 2
-        is_cross = (
-            (is_named_env or (source_kind == "config_file" and not is_written))
-            and len(comps_set) >= 2
-            and len(non_ded_mods) >= 2
-        )
+        is_cross = (is_named_env or (source_kind == "config_file" and not is_written)) and len(
+            non_ded_mods
+        ) >= 2
         is_single_mod = is_named_env and any(
             m.module_id in multi_env_scatter_mods for m, _ in sorted_obs
         )
@@ -651,7 +650,7 @@ def _evaluate_config_ingress(
                 )
             target_cid = anchor_cid
 
-        if status == "default_conflict" or (len(comps_set) >= 2 and len(non_ded_mods) >= 2):
+        if status == "default_conflict" or len(non_ded_mods) >= 2:
             sprawl_severe_map[target_cid] = True
         for src_mod, cr in sorted_obs:
             if status == "default_conflict":
@@ -659,11 +658,10 @@ def _evaluate_config_ingress(
                     f"Conflicting defaults for env var `{key}`: "
                     f"{', '.join(sorted(non_none_defaults))}"
                 )
-            elif len(comps_set) >= 2:
+            elif len(non_ded_mods) >= 2:
                 detail = (
                     f"Config `{key}` read directly in {len({m.module_id for m, _ in sorted_obs})} "
-                    f"module(s) across {len(comps_set)} components "
-                    f"({len(non_ded_mods)} outside dedicated config modules)"
+                    f"module(s) ({len(non_ded_mods)} outside dedicated config modules)"
                 )
             else:
                 detail = (

@@ -1,0 +1,52 @@
+id = "pair_unreachable_and_zombie_tp_fp"
+title = "UNREACHABLE_ISLAND and ZOMBIE_MODEL positive and negative pairs"
+category = "rule_pair"
+description = "Executable entrypoint isolates an unexported orphan subsystem and an unreferenced dataclass while keeping live/behavior types clean."
+inspired_by = "UNREACHABLE_ISLAND and ZOMBIE_MODEL rules"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "OrphanState"
+match_by = "shell_name"
+tag = "UNREACHABLE_ISLAND"
+expect = "present"
+status = "active"
+rationale = "Internally referenced subsystem is unreachable from all entrypoints."
+
+[[tag_assertions]]
+concept = "ActiveRecord"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "Referenced from entrypoint main()."
+
+[[tag_assertions]]
+concept = "StaleSnapshot"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "present"
+status = "active"
+rationale = "Explicit dataclass with zero cross-file and zero intra-file references."
+
+[[tag_assertions]]
+concept = "AccountService"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "Behavior class with public method is excluded from zombie reporting."
+
+[[zone_assertions]]
+concept = "OrphanState"
+match_by = "shell_name"
+expected_zone = "zombie"
+status = "active"
+rationale = "Unreachable islands are placed in the zombie quadrant."
+
+[[zone_assertions]]
+concept = "StaleSnapshot"
+match_by = "shell_name"
+expected_zone = "zombie"
+status = "active"
+rationale = "Zero-reference explicit records are placed in the zombie quadrant."

@@ -1,0 +1,15 @@
+id = "pair_healthy_spine_topology"
+title = "Healthy spine consistency across multi-subpackage and flat-package layouts"
+description = "Identical clean core contract organized into 4 subpackages vs a single flat package."
+min_modules = 1
+
+[[pair_checks]]
+concept = "LedgerEvent"
+match_by = "shell_name"
+expected_multi_tags = ["HEALTHY_SPINE"]
+expected_multi_zone = "healthy_spine"
+expected_flat_tags = ["HEALTHY_SPINE"]
+expected_flat_zone = "healthy_spine"
+max_spine_delta = 1.0
+flat_status = "active"
+rationale = "Objective graph metrics keep LedgerEvent in healthy_spine with identical spine_score across multi and flat layouts."

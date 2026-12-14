@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from codespine.analysis._config_apply import expand_and_apply_config
 from codespine.analysis._models import (
@@ -27,12 +27,13 @@ from codespine.analysis.entrypoints import (
     analyze_entrypoints_and_config,
 )
 from codespine.config import CodeSpineConfig
-from codespine.ir.facts import CodeFacts
+from codespine.ir.facts import CodeFacts, match_component_boundary
 from codespine.ir.health import compute_health_summary
 from codespine.ir.report import (
     REPORT_SCHEMA_VERSION,
     AnalysisReport,
     AppliedSuppression,
+    ComponentMode,
     ConceptShell,
     ConceptZone,
     DataConcept,
@@ -152,19 +153,46 @@ def _is_single_mod_trivial_carrier(
     return len(non_test_funcs) >= 3
 
 
-def _raw_spine_value(metrics: SpineMetrics) -> float:
+def _explicit_component_reach(
+    cluster: ConceptCluster,
+    explicit_components: Sequence[str],
+    mod_is_test: Mapping[str, bool],
+) -> int:
+    if not explicit_components:
+        return 0
+    matched = {
+        comp
+        for mod_id in cluster.touched_modules
+        if not mod_is_test.get(mod_id, False)
+        and (comp := match_component_boundary(mod_id, explicit_components)) is not None
+    }
+    return len(matched)
+
+
+def _raw_spine_value(
+    metrics: SpineMetrics,
+    *,
+    ep_module_reach: int | None = None,
+    explicit_component_reach: int = 0,
+) -> float:
     total_pc = metrics.producer_count + metrics.consumer_count
     balance = (
         (2.0 * min(metrics.producer_count, metrics.consumer_count) / total_pc) if total_pc else 0.0
     )
+    ep_reach = metrics.entrypoint_reach if ep_module_reach is None else ep_module_reach
+    explicit_comp_bonus = (
+        min(0.28, 0.14 * math.log(explicit_component_reach))
+        if explicit_component_reach >= 2
+        else 0.0
+    )
     return (
-        0.55 * math.log(max(1, metrics.root_scope_reach))
-        + 0.40 * math.log(max(1, metrics.component_reach))
-        + 0.30 * math.log1p(max(0, metrics.module_reach - 1))
+        0.20 * math.log(max(1, metrics.root_scope_reach))
+        + 0.72 * math.log1p(max(0, metrics.module_reach - 1))
         + 0.18 * math.log1p(metrics.boundary_edge_count)
         + 0.10 * math.log1p(metrics.function_touch_count)
-        + 0.16 * math.log1p(metrics.entrypoint_reach)
+        + 0.14 * math.log1p(ep_reach)
         + 0.08 * balance * math.log1p(total_pc)
+        + explicit_comp_bonus
     )
 
 
@@ -423,9 +451,14 @@ def score_concepts(
     targets: tuple[str, ...] = (),
     boundary: BoundaryAnalysis | None = None,
     config: CodeSpineConfig | None = None,
+    component_mode: ComponentMode = "none",
     warnings_sink: list[str] | None = None,
 ) -> AnalysisReport:
     """Score clustered concepts along Spine Score x 4-axis Friction Score with suppressions."""
+
+    explicit_components = (
+        config.components if (component_mode == "explicit" and config is not None) else ()
+    )
 
     active_boundary = (
         boundary
@@ -436,6 +469,7 @@ def score_concepts(
     inline_directives = collect_inline_directives(facts, warnings_sink=warnings_sink)
 
     mod_is_test = {m.module_id: is_test_module(m.file_path, m.module_id) for m in facts.modules}
+    ep_mod_by_id = {ep.entrypoint_id: ep.module_id for ep in active_boundary.entrypoints}
     kept: list[tuple[ConceptCluster, bool, bool, bool, tuple[str, ...], SpineMetrics]] = []
     for cluster in all_clusters:
         is_ref_zombie = _is_zombie_cluster(cluster) and not is_library_public_type(
@@ -545,7 +579,21 @@ def score_concepts(
             sites=raw_sites,
             suppressions=suppressions,
         )
-        raw_spine = 0.0 if eff_zombie else _raw_spine_value(metrics)
+        ep_mod_reach = len({ep_mod_by_id.get(ep_id, ep_id) for ep_id in reachable_eps})
+        explicit_comp_reach = (
+            _explicit_component_reach(cluster, explicit_components, mod_is_test)
+            if not eff_zombie and explicit_components
+            else 0
+        )
+        raw_spine = (
+            0.0
+            if eff_zombie
+            else _raw_spine_value(
+                metrics,
+                ep_module_reach=ep_mod_reach,
+                explicit_component_reach=explicit_comp_reach,
+            )
+        )
         spine_score = 0.0 if eff_zombie else round(100.0 * (1.0 - math.exp(-raw_spine / 2.2)), 2)
 
         tags = list(remaining_tags)
@@ -700,4 +748,5 @@ def score_concepts(
         entrypoints=entrypoint_summaries,
         config_ingress=active_boundary.config_ingress,
         health=compute_health_summary(scored),
+        component_mode=component_mode,
     )

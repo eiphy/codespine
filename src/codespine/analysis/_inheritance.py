@@ -237,10 +237,7 @@ def expand_in_repo_inheritance(
             hits_behavior_suffix = orig_tf.name.endswith(BEHAVIOR_CLASS_SUFFIXES) and (
                 new_kind == "class" or orig_tf.method_count > 0
             )
-            too_many_methods = orig_tf.method_count >= 3 and orig_tf.method_count > len(
-                final_fields
-            )
-            if not hits_behavior_suffix and not too_many_methods:
+            if not hits_behavior_suffix:
                 if new_kind in {"record", "mapping_schema"} or orig_tf.method_count == 0:
                     new_role = "data"
 
@@ -343,7 +340,7 @@ def is_exempt_dto_projection(
 class TypedReadIndex:
     """Single-pass pre-indexed attribute/key reads and record-to-mapping sites per concept root."""
 
-    reads_by_root: dict[str, list[tuple[str, str, set[str]]]]
+    reads_by_root: dict[str, list[tuple[str, str, str, set[str]]]]
     fn_is_test: dict[str, bool]
     record_to_mapping_roots: frozenset[str]
     record_to_mapping_fns: frozenset[str]
@@ -361,7 +358,7 @@ def build_typed_read_index(
 ) -> TypedReadIndex:
     """Scan all modules once to index typed attribute/key reads (with Liskov ancestor credit)."""
 
-    reads_by_root: dict[str, list[tuple[str, str, set[str]]]] = defaultdict(list)
+    reads_by_root: dict[str, list[tuple[str, str, str, set[str]]]] = defaultdict(list)
     fn_is_test: dict[str, bool] = {}
     rt_roots: set[str] = set()
     rt_fns: set[str] = set()
@@ -407,7 +404,7 @@ def build_typed_read_index(
                                     per_root[uf.find(anc_q)].add(k)
 
             for r, attrs in per_root.items():
-                reads_by_root[r].append((fq, comp_id, attrs))
+                reads_by_root[r].append((fq, comp_id, mod.module_id, attrs))
 
     return TypedReadIndex(
         reads_by_root=reads_by_root,

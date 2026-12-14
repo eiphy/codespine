@@ -1,0 +1,14 @@
+id = "pair_constructor_bypass_tp"
+title = "CONSTRUCTOR_BYPASS true positive via cross-component dict unpack"
+category = "rule_pair"
+description = "External component instantiates OrderRecord via **raw unpacking instead of its factory."
+inspired_by = "CONSTRUCTOR_BYPASS rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "OrderRecord"
+match_by = "shell_name"
+tag = "CONSTRUCTOR_BYPASS"
+expect = "present"
+status = "active"
+rationale = "External **raw unpack bypasses OrderRecord's canonical construction boundary."

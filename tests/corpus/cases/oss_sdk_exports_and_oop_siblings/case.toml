@@ -1,0 +1,30 @@
+id = "oss_sdk_exports_and_oop_siblings"
+title = "Optional subpackage exports, Enum exclusion, and OOP sibling immunity"
+category = "oss_pattern"
+description = "Subpackage __all__ exports stay reachable; Enum pairs and shared-ABC siblings never trigger PARALLEL_SHADOWS."
+inspired_by = "openai-agents-python optional subpackages and fastapi Enum / ABC siblings"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "RealtimeEvent"
+match_by = "shell_name"
+tag = "UNREACHABLE_ISLAND"
+expect = "absent"
+status = "active"
+rationale = "Optional subpackage exports its contract via __init__.py __all__."
+
+[[tag_assertions]]
+concept = "ParamLocation"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "StrEnum / Enum types are excluded as interface roles."
+
+[[tag_assertions]]
+concept = "BearerAuth"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "Sibling subclasses sharing an in-repo ABC base are intentional polymorphism."

@@ -1,0 +1,22 @@
+id = "pair_config_sprawl_and_cohesion_fp"
+title = "CONFIG_SPRAWL and COHESION_BLOAT false positive guards"
+category = "rule_pair"
+description = "Dedicated config module reads env var once; 14-field settings object has overlapping core reads across 3 components."
+inspired_by = "CONFIG_SPRAWL and COHESION_BLOAT precision guards"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "APP_LOG_LEVEL"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "absent"
+status = "active"
+rationale = "Single read inside dedicated config.loader module must not flag CONFIG_SPRAWL."
+
+[[tag_assertions]]
+concept = "SharedRuntimeCfg"
+match_by = "shell_name"
+tag = "COHESION_BLOAT"
+expect = "absent"
+status = "active"
+rationale = "Consumers share overlapping core fields (pair Jaccard above bloat threshold)."

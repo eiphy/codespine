@@ -213,6 +213,18 @@ from stable.spine import AccountBalance
 def audit_c(account_balance: AccountBalance) -> str:
     return account_balance.currency
 """,
+            "stable_use_d/report.py": """
+from stable.spine import AccountBalance
+
+def report_d(account_balance: AccountBalance) -> str:
+    return f"{account_balance.account}:{account_balance.amount}"
+""",
+            "stable_use_e/export.py": """
+from stable.spine import AccountBalance
+
+def export_e(account_balance: AccountBalance) -> str:
+    return f"{account_balance.account}:{account_balance.currency}"
+""",
         },
     )
 
@@ -257,7 +269,7 @@ def audit_c(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.0"
+    assert pyproject["project"]["version"] == "0.1.1"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"

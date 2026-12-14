@@ -13,6 +13,7 @@ from codespine.analysis import (
     cluster_concepts,
     score_concepts,
 )
+from codespine.analysis.clustering import is_test_module
 from codespine.config import CodeSpineConfig, load_config
 from codespine.discovery import DiscoveredFile, discover_files, discover_project_scripts
 from codespine.ir.boundary import EntrypointFact
@@ -29,8 +30,9 @@ from codespine.ir.facts import (
     ParamFact,
     ParseError,
     assign_component_hierarchy,
+    match_component_boundary,
 )
-from codespine.ir.report import AnalysisReport
+from codespine.ir.report import AnalysisReport, ComponentMode
 from codespine.parsers import FactExtractor, default_extractors
 
 _GENERIC_ROOT_SEGMENTS: frozenset[str] = frozenset({"src", "lib", "python", "app", "packages"})
@@ -48,6 +50,7 @@ class AnalyzeOptions:
     md_token_budget: int = 4000
     config_path: Path | None = None
     no_config: bool = False
+    ignore_components: bool = False
     config: CodeSpineConfig | None = None
 
     def __post_init__(self) -> None:
@@ -316,6 +319,28 @@ def _plan_multi_root_scopes(
     return root_labels, colliding_roots, frozen_tops
 
 
+def _resolve_explicit_components(
+    modules: Sequence[ModuleFacts],
+    components: Sequence[str],
+    warnings_sink: list[str],
+) -> tuple[tuple[str, ...], ComponentMode]:
+    cleaned = tuple(dict.fromkeys(pat for raw in components if (pat := raw.strip())))
+    if not cleaned:
+        return (), "none"
+    non_test_modules = [mod for mod in modules if not is_test_module(mod.file_path, mod.module_id)]
+    matched: list[str] = []
+    for pat in cleaned:
+        if any(
+            match_component_boundary(mod.module_id, (pat,)) is not None for mod in non_test_modules
+        ):
+            matched.append(pat)
+        else:
+            warnings_sink.append(f"Configured component pattern '{pat}' matched 0 scanned modules.")
+    if not matched:
+        return (), "none"
+    return tuple(matched), "explicit"
+
+
 def analyze_paths(
     paths: Sequence[Path],
     options: AnalyzeOptions | None = None,
@@ -330,6 +355,8 @@ def analyze_paths(
         if opts.config is not None
         else load_config(paths, config_path=opts.config_path, no_config=opts.no_config)
     )
+    if opts.ignore_components and active_config.components:
+        active_config = replace(active_config, components=())
     merged_exclude = (*active_config.exclude, *opts.exclude)
     active_extractors = tuple(extractors) if extractors is not None else default_extractors()
     ext_map: dict[str, FactExtractor] = {}
@@ -385,7 +412,15 @@ def analyze_paths(
             )
         modules.append(mod_facts)
 
-    normalized_modules = assign_component_hierarchy(modules, components=active_config.components)
+    matched_components, component_mode = _resolve_explicit_components(
+        modules, active_config.components, scope_warnings
+    )
+    effective_config = (
+        replace(active_config, components=matched_components)
+        if matched_components != active_config.components
+        else active_config
+    )
+    normalized_modules = assign_component_hierarchy(modules, components=effective_config.components)
     ep_map: dict[str, EntrypointFact] = {}
     for mod in normalized_modules:
         for ep in mod.entrypoints:
@@ -426,8 +461,8 @@ def analyze_paths(
         entrypoints=merged_entrypoints,
         parse_errors=tuple(parse_errors),
     )
-    clusters = cluster_concepts(facts, config=active_config)
-    boundary = analyze_entrypoints_and_config(clusters, facts, config=active_config)
+    clusters = cluster_concepts(facts, config=effective_config)
+    boundary = analyze_entrypoints_and_config(clusters, facts, config=effective_config)
     report = score_concepts(
         clusters,
         facts,
@@ -435,7 +470,8 @@ def analyze_paths(
         top=opts.top,
         targets=facts.roots,
         boundary=boundary,
-        config=active_config,
+        config=effective_config,
+        component_mode=component_mode,
         warnings_sink=scope_warnings,
     )
     return facts, replace(report, scope_warnings=tuple(dict.fromkeys(scope_warnings)))

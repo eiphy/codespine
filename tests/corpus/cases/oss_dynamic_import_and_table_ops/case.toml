@@ -1,0 +1,22 @@
+id = "oss_dynamic_import_and_table_ops"
+title = "Literal dynamic imports and additive dataframe transforms"
+category = "oss_pattern"
+description = "Plugin loaded by literal importlib.import_module stays reachable; additive with_columns avoids SCHEMA_CHURN."
+inspired_by = "pandas additive table transforms and plugin literal dynamic imports"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "CsvPluginSpec"
+match_by = "shell_name"
+tag = "UNREACHABLE_ISLAND"
+expect = "absent"
+status = "active"
+rationale = "Literal importlib.import_module target is treated as reachable from main."
+
+[[tag_assertions]]
+concept = "enrich_frame"
+match_by = "shell_name"
+tag = "SCHEMA_CHURN"
+expect = "absent"
+status = "active"
+rationale = "Additive with_columns and copied columns do not rename or drop source columns."

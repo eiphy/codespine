@@ -1,0 +1,14 @@
+id = "pair_private_bypass_tp"
+title = "PRIVATE_BYPASS true positive via cross-component private module import"
+category = "rule_pair"
+description = "External component directly imports a public model from another component's _internal module."
+inspired_by = "PRIVATE_BYPASS rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "LedgerToken"
+match_by = "shell_name"
+tag = "PRIVATE_BYPASS"
+expect = "present"
+status = "active"
+rationale = "api.handler imports LedgerToken directly from auth._internal across components."

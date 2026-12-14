@@ -26,6 +26,7 @@ from codespine.ir.facts import (
     FunctionFact,
     ModuleFacts,
     is_single_private,
+    match_component_boundary,
 )
 
 _EXPLICIT_UNPACK_SOURCES: frozenset[str] = frozenset({"to_dict", "asdict", "model_dump"})
@@ -47,8 +48,8 @@ class _ClusterState:
     mod_by_id: dict[str, ModuleFacts]
     mod_is_test_map: dict[str, bool]
     shell_mods_map: dict[str, set[str]]
-    shell_pkgs_map: dict[str, set[str]]
-    shell_comps_map: dict[str, set[str]]
+    explicit_components: tuple[str, ...] = ()
+    shell_bounds_map: dict[str, set[str]] = field(default_factory=dict)
     reexports: Mapping[str, str] = field(default_factory=dict)
     serial_fn_qnames: set[str] = field(default_factory=set)
     fn_ret_roots: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
@@ -112,6 +113,13 @@ class _ClusterState:
         resolved = self.to_shell_id(ref, mod)
         return self.uf.find(resolved) if resolved else None
 
+    def boundary_of(self, mod: ModuleFacts) -> tuple[str, bool]:
+        if self.explicit_components:
+            matched = match_component_boundary(mod.module_id, self.explicit_components)
+            if matched is not None:
+                return matched, True
+        return mod.package_id or mod.module_id, False
+
 
 def _seed_cluster_state(
     state: _ClusterState,
@@ -152,6 +160,7 @@ def _seed_cluster_state(
 def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
     mod_is_test = state.mod_is_test_map[mod.module_id]
     mod_comp = module_component_id(mod)
+    mod_bound, mod_explicit = state.boundary_of(mod)
     mod_scope = module_root_scope(mod)
 
     for imp in mod.imports:
@@ -167,14 +176,17 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
 
         target_mod = resolve_import_target_module(imp.source_module, state.mod_by_id)
         if target_mod is not None:
-            target_comp = module_component_id(target_mod)
+            target_bound, target_explicit = state.boundary_of(target_mod)
             same_or_ancestor_pkg = (
                 mod.package_id == target_mod.package_id
                 or mod.package_id.startswith(f"{target_mod.package_id}.")
             )
-            is_cross_comp = mod_comp != target_comp and not same_or_ancestor_pkg
+            has_explicit_match = mod_explicit or target_explicit
+            is_cross_comp = mod_bound != target_bound and (
+                has_explicit_match or not same_or_ancestor_pkg
+            )
         else:
-            target_comp = None
+            target_bound = None
             is_cross_comp = imp.is_private
         sym_priv = imp.symbol != "*" and is_single_private(imp.symbol)
         seg_priv = any(is_single_private(seg) for seg in imp.source_module.split(".") if seg)
@@ -199,8 +211,8 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                 for sh in state.groups[root]
             ):
                 detail = (
-                    f"Cross-component private import "
-                    f"`{imp.source_module}.{imp.symbol}` from `{mod_comp}`"
+                    f"Cross-boundary private import "
+                    f"`{imp.source_module}.{imp.symbol}` from `{mod_bound}`"
                 )
                 state.private_sites[root].append(
                     ClusterSite(mod.file_path, imp.line, imp.symbol, "private_bypass", detail)
@@ -209,8 +221,8 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
 
         if is_priv_bypass and imp.symbol != "*":
             resolved_ref = state.reexports.get(target_ref, target_ref)
-            if target_comp is None and resolved_ref in state.fn_by_qname:
-                target_comp = module_component_id(state.fn_by_qname[resolved_ref][0])
+            if target_bound is None and resolved_ref in state.fn_by_qname:
+                target_bound, _ = state.boundary_of(state.fn_by_qname[resolved_ref][0])
             # One private import is attributed once, to the root concept of its return type.
             ret_roots = state.fn_ret_roots.get(resolved_ref) or state.fn_ret_roots.get(
                 target_ref, ()
@@ -219,8 +231,9 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                 (
                     r
                     for r in ret_roots
-                    if target_comp is not None
-                    and target_comp in state.shell_comps_map[r]
+                    if target_bound is not None
+                    and mod_bound != target_bound
+                    and target_bound in state.shell_bounds_map[r]
                     and any(
                         sh.type_fact is not None
                         and sh.type_fact.role == "data"
@@ -232,8 +245,8 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             )
             if priv_root is not None:
                 detail = (
-                    f"Cross-component private import "
-                    f"`{imp.source_module}.{imp.symbol}` from `{mod_comp}`"
+                    f"Cross-boundary private import "
+                    f"`{imp.source_module}.{imp.symbol}` from `{mod_bound}`"
                 )
                 state.private_sites[priv_root].append(
                     ClusterSite(mod.file_path, imp.line, imp.symbol, "private_bypass", detail)
@@ -262,6 +275,7 @@ def _explicit_mapping_vars(fn: FunctionFact) -> set[str]:
 def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
     mod_is_test = state.mod_is_test_map[mod.module_id]
     mod_comp = module_component_id(mod)
+    mod_bound, _ = state.boundary_of(mod)
     mod_scope = module_root_scope(mod)
 
     for fn in mod.functions:
@@ -319,10 +333,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                 if (r := state.to_root(target[1].is_constructor_for, target[0])) is not None:
                     if not mod_is_test:
                         state.total_factory_calls[r] += 1
-                        if (
-                            mod_comp not in state.shell_comps_map[r]
-                            and mod.package_id not in state.shell_pkgs_map[r]
-                        ):
+                        if mod_bound not in state.shell_bounds_map[r]:
                             state.ext_factory_calls[r] += 1
                     fn_roots.add(r)
             elif (sh_id := state.to_shell_id(call.callee, mod)) is not None:
@@ -334,8 +345,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                     state.shell_cross_refs[sh_id].add((mod.module_id, call.line))
                 if (
                     not mod_is_test
-                    and mod_comp not in state.shell_comps_map[r]
-                    and mod.package_id not in state.shell_pkgs_map[r]
+                    and mod_bound not in state.shell_bounds_map[r]
                     and ctor_root != r
                 ):
                     state.ext_direct_calls[r] += 1
@@ -373,8 +383,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                 for root, shells in state.groups.items():
                     if (
                         ctor_root == root
-                        or mod_comp in state.shell_comps_map[root]
-                        or mod.package_id in state.shell_pkgs_map[root]
+                        or mod_bound in state.shell_bounds_map[root]
                         or any(fn.qualified_name.startswith(f"{sh.identifier}.") for sh in shells)
                     ):
                         continue
@@ -440,8 +449,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             if (
                 is_direct_type_unpack
                 and not mod_is_test
-                and mod_comp not in state.shell_comps_map[r]
-                and mod.package_id not in state.shell_pkgs_map[r]
+                and mod_bound not in state.shell_bounds_map[r]
                 and ctor_root != r
             ):
                 state.unpack_bypass_sites[r].append(
@@ -481,7 +489,7 @@ def _is_external_carrier_member(
     member: WeakCarrierNode,
     matched_root: str,
 ) -> bool:
-    if module_component_id(member.mod) in state.shell_comps_map[matched_root]:
+    if state.boundary_of(member.mod)[0] in state.shell_bounds_map[matched_root]:
         return False
     if member.fn.qualified_name in state.serial_fn_qnames and any(
         member.fn.qualified_name.startswith(f"{sh.identifier}.")

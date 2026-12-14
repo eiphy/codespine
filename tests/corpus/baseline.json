@@ -1,0 +1,1418 @@
+{
+  "cases": [
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "flat_package_config_sprawl",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "flat_package_config_sprawl",
+          "concept": "FLAT_SHARED_TOKEN",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Two non-config business modules in a flat package reading the same env var directly must trigger CONFIG_SPRAWL.",
+          "status": "active",
+          "target": "CONFIG_SPRAWL"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "flat_package_config_sprawl",
+          "concept": "DEDICATED_API_KEY",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Single read inside dedicated config.py must not trigger CONFIG_SPRAWL.",
+          "status": "active",
+          "target": "CONFIG_SPRAWL"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 1,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "gap_flat_package_collapse",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "gap_flat_package_collapse",
+          "concept": "SecretCredential",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Without explicit components, same-package _internal imports are valid intra-package collaboration and must not trigger PRIVATE_BYPASS.",
+          "status": "active",
+          "target": "PRIVATE_BYPASS"
+        },
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "gap_flat_package_collapse",
+          "concept": "FlatGodContext",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Four independent reader modules touching disjoint slices of a 16-field model trigger COHESION_BLOAT even in a flat package.",
+          "status": "active",
+          "target": "COHESION_BLOAT"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "gap_pydantic_field_alias",
+      "category": "known_gap",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "gap_pydantic_field_alias",
+          "concept": "CustomerPayload",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": false,
+          "rationale": "Wire dict uses camelCase aliases (firstName, lastName, emailAddress, accountTier) not yet extracted from Field(alias=...).",
+          "status": "known_gap",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "gap_rich_domain_dataclass",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "gap_rich_domain_dataclass",
+          "concept": "MoneyAmount",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Explicit @dataclass marker takes precedence over method count heuristics, so MoneyAmount merges with its parallel twin.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "gap_sqlalchemy_sqlmodel_orm",
+      "category": "known_gap",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "gap_sqlalchemy_sqlmodel_orm",
+          "concept": "AccountRow",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": false,
+          "rationale": "DeclarativeBase is missing from _DATA_MODEL_BASES, so AccountRow with a helper method drops to behavior.",
+          "status": "known_gap",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "gap_sqlalchemy_sqlmodel_orm",
+          "concept": "SubscriptionRow",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": false,
+          "rationale": "SQLModel is missing from _DATA_MODEL_BASES, so SubscriptionRow with a helper method drops to behavior.",
+          "status": "known_gap",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_crewai_config_sprawl",
+      "category": "oss_pattern",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_crewai_config_sprawl",
+          "concept": "LLM_ENDPOINT_URL",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Three business components read LLM_ENDPOINT_URL directly with conflicting default values.",
+          "status": "active",
+          "target": "CONFIG_SPRAWL"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 0,
+        "refactor_hotspot": 1,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_crewai_god_model_bloat",
+      "category": "oss_pattern",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_crewai_god_model_bloat",
+          "concept": "WorkflowProfile",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Four components read disjoint 2-field slices out of 16 orthogonal attributes.",
+          "status": "active",
+          "target": "COHESION_BLOAT"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_crewai_lifecycle_copies",
+      "category": "oss_pattern",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_crewai_lifecycle_copies",
+          "concept": "TodoState",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Unlinked lifecycle models copy shared step specification fields without inheritance.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_crewai_lifecycle_copies",
+          "concept": "TodoState",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Manual conversion renames planned_tool to executed_tool across parallel lifecycle shells.",
+          "status": "active",
+          "target": "SCHEMA_CHURN"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 1,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_crewai_parallel_roundtrip",
+      "category": "oss_pattern",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_crewai_parallel_roundtrip",
+          "concept": "UsageMetrics",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "UsageMetrics shares overlapping counter fields with TokenAccumulator and provider raw dicts.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 0,
+        "refactor_hotspot": 1,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_dynamic_import_and_table_ops",
+      "category": "oss_pattern",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_dynamic_import_and_table_ops",
+          "concept": "CsvPluginSpec",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Literal importlib.import_module target is treated as reachable from main.",
+          "status": "active",
+          "target": "UNREACHABLE_ISLAND"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_dynamic_import_and_table_ops",
+          "concept": "enrich_frame",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Additive with_columns and copied columns do not rename or drop source columns.",
+          "status": "active",
+          "target": "SCHEMA_CHURN"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "oss_library_public_api_no_false_zombies",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_hotspots <= 0",
+          "status": "active",
+          "target": "max_hotspots"
+        },
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "oss_library_public_api_no_false_zombies",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_zombies <= 0",
+          "status": "active",
+          "target": "max_zombies"
+        }
+      ],
+      "case_id": "oss_library_public_api_no_false_zombies",
+      "category": "oss_pattern",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_library_public_api_no_false_zombies",
+          "concept": "RequestOptions",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Public dataclasses in library mode represent exported API contracts.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_library_public_api_no_false_zombies",
+          "concept": "TransportLimits",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "No executable entrypoint exists, so unreachable island gating remains disabled.",
+          "status": "active",
+          "target": "UNREACHABLE_ISLAND"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "oss_library_public_api_no_false_zombies",
+          "concept": "SessionMixin",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Behavior mixin classes are excluded from data concepts.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_mcp_dict_shadow_and_codegen",
+      "category": "oss_pattern",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "oss_mcp_dict_shadow_and_codegen",
+          "concept": "GrantRequest",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Client hand-assembles a raw dict overlapping all server GrantRequest fields.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "oss_mcp_dict_shadow_and_codegen",
+          "concept": "WireDuplicateAlpha",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Generated wire modules carrying do-not-edit headers must be skipped automatically.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 1,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "oss_sdk_exports_and_oop_siblings",
+      "category": "oss_pattern",
+      "concept_count": 4,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_sdk_exports_and_oop_siblings",
+          "concept": "RealtimeEvent",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Optional subpackage exports its contract via __init__.py __all__.",
+          "status": "active",
+          "target": "UNREACHABLE_ISLAND"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "oss_sdk_exports_and_oop_siblings",
+          "concept": "ParamLocation",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "StrEnum / Enum types are excluded as interface roles.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "oss_sdk_exports_and_oop_siblings",
+          "concept": "BearerAuth",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Sibling subclasses sharing an in-repo ABC base are intentional polymorphism.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 2
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_config_sprawl_and_cohesion_fp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_config_sprawl_and_cohesion_fp",
+          "concept": "APP_LOG_LEVEL",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Single read inside dedicated config.loader module must not flag CONFIG_SPRAWL.",
+          "status": "active",
+          "target": "CONFIG_SPRAWL"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_config_sprawl_and_cohesion_fp",
+          "concept": "SharedRuntimeCfg",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Consumers share overlapping core fields (pair Jaccard above bloat threshold).",
+          "status": "active",
+          "target": "COHESION_BLOAT"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_constructor_bypass_fp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_constructor_bypass_fp",
+          "concept": "InvoiceRecord",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Typed domain construction and standard serialization methods are clean.",
+          "status": "active",
+          "target": "CONSTRUCTOR_BYPASS"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_constructor_bypass_fp",
+          "concept": "InvoiceRecord",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Explicit field access inside from_dict/to_dict must not emit carrier shadows.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_constructor_bypass_tp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_constructor_bypass_tp",
+          "concept": "OrderRecord",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "External **raw unpack bypasses OrderRecord's canonical construction boundary.",
+          "status": "active",
+          "target": "CONSTRUCTOR_BYPASS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 1,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_cross_boundary_reparse_fp",
+      "category": "rule_pair",
+      "concept_count": 0,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_cross_boundary_reparse_fp",
+          "concept": "configs/shared_rules.yaml",
+          "expect": "absent",
+          "match_by": "canonical_name",
+          "passed": true,
+          "rationale": "All callers reuse one shared loader function, yielding a single parse point.",
+          "status": "active",
+          "target": "CROSS_BOUNDARY_REPARSE"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_cross_boundary_reparse_fp",
+          "concept": "state/checkpoint.json",
+          "expect": "absent",
+          "match_by": "canonical_name",
+          "passed": true,
+          "rationale": "Runtime JSON written inside the repository is not an external config reparse.",
+          "status": "active",
+          "target": "CROSS_BOUNDARY_REPARSE"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_cross_boundary_reparse_tp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_cross_boundary_reparse_tp",
+          "concept": "configs/billing_rules.yaml",
+          "expect": "present",
+          "match_by": "canonical_name",
+          "passed": true,
+          "rationale": "Both pricing and payout components parse configs/billing_rules.yaml independently.",
+          "status": "active",
+          "target": "CROSS_BOUNDARY_REPARSE"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 1,
+        "normal": 0,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_dead_carrier_tp_fp",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_dead_carrier_tp_fp",
+          "concept": "build_dead_stats",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Dict keys hits/misses/ratio are written and passed across modules with zero reads.",
+          "status": "active",
+          "target": "DEAD_CARRIER"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_dead_carrier_tp_fp",
+          "concept": "build_live_manifest",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Consumer iterates artifacts.items(), marking the carrier read_unknown rather than dead.",
+          "status": "active",
+          "target": "DEAD_CARRIER"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 1
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_private_bypass_fp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_private_bypass_fp",
+          "concept": "LedgerToken",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Importing a re-exported model from the package facade is clean boundary usage.",
+          "status": "active",
+          "target": "PRIVATE_BYPASS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_private_bypass_tp",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_private_bypass_tp",
+          "concept": "LedgerToken",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "api.handler imports LedgerToken directly from auth._internal across components.",
+          "status": "active",
+          "target": "PRIVATE_BYPASS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_schema_churn_tp_fp",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_schema_churn_tp_fp",
+          "concept": "normalize_quotes",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "select(col('px').alias('price'), 'qty') drops the original column name.",
+          "status": "active",
+          "target": "SCHEMA_CHURN"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_schema_churn_tp_fp",
+          "concept": "augment_bars",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "with_columns preserves original columns and must not trigger SCHEMA_CHURN.",
+          "status": "active",
+          "target": "SCHEMA_CHURN"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_trivial_carrier_tp_fp",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_trivial_carrier_tp_fp",
+          "concept": "wrap_handle",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Single-key mapping carrier['handle'] crosses three functions across two modules.",
+          "status": "active",
+          "target": "TRIVIAL_CARRIER"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_trivial_carrier_tp_fp",
+          "concept": "RichPayload",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Typed multi-field dataclass is not a trivial single-key wrapper carrier.",
+          "status": "active",
+          "target": "TRIVIAL_CARRIER"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_unreachable_and_zombie_tp_fp",
+      "category": "rule_pair",
+      "concept_count": 3,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "OrphanState",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Internally referenced subsystem is unreachable from all entrypoints.",
+          "status": "active",
+          "target": "UNREACHABLE_ISLAND"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "ActiveRecord",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Referenced from entrypoint main().",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "StaleSnapshot",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Explicit dataclass with zero cross-file and zero intra-file references.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "AccountService",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Behavior class with public method is excluded from zombie reporting.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 0,
+        "zombie": 2
+      },
+      "zone_outcomes": [
+        {
+          "actual": "zombie",
+          "assertion_kind": "zone",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "OrphanState",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Unreachable islands are placed in the zombie quadrant.",
+          "status": "active",
+          "target": "zombie"
+        },
+        {
+          "actual": "zombie",
+          "assertion_kind": "zone",
+          "case_id": "pair_unreachable_and_zombie_tp_fp",
+          "concept": "StaleSnapshot",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Zero-reference explicit records are placed in the zombie quadrant.",
+          "status": "active",
+          "target": "zombie"
+        }
+      ]
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "rich_dataclass_and_service_suffix",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "rich_dataclass_and_service_suffix",
+          "concept": "PriceQuote",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "PriceQuote stays role=data despite 4 domain methods and merges with its parallel twin LedgerQuote.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "rich_dataclass_and_service_suffix",
+          "concept": "OrderService",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "OrderService hits BEHAVIOR_CLASS_SUFFIXES with non-serialization methods and remains excluded as role=behavior.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "zone_quadrants_and_healthy_spine",
+      "category": "zone",
+      "concept_count": 5,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "CoreEnvelope",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "High cross-component reach with zero friction promotes CoreEnvelope to HEALTHY_SPINE.",
+          "status": "active",
+          "target": "HEALTHY_SPINE"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "ShadowedInvoice",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "High friction from parallel twin keeps ShadowedInvoice out of HEALTHY_SPINE.",
+          "status": "active",
+          "target": "HEALTHY_SPINE"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "MinorTag",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Low-fan-in local contract stays below the healthy spine threshold.",
+          "status": "active",
+          "target": "HEALTHY_SPINE"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 1,
+        "local_friction": 1,
+        "normal": 1,
+        "refactor_hotspot": 1,
+        "zombie": 1
+      },
+      "zone_outcomes": [
+        {
+          "actual": "healthy_spine",
+          "assertion_kind": "zone",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "CoreEnvelope",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "CoreEnvelope spans 5 components and entrypoint with 0.0 friction.",
+          "status": "active",
+          "target": "healthy_spine"
+        },
+        {
+          "actual": "refactor_hotspot",
+          "assertion_kind": "zone",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "ShadowedInvoice",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "ShadowedInvoice has high spine reach and parallel shadow friction >= 20.",
+          "status": "active",
+          "target": "refactor_hotspot"
+        },
+        {
+          "actual": "local_friction",
+          "assertion_kind": "zone",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "LocalSlip",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "LocalSlip has low spine reach (< 45) and constructor bypass friction >= 20.",
+          "status": "active",
+          "target": "local_friction"
+        },
+        {
+          "actual": "normal",
+          "assertion_kind": "zone",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "MinorTag",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "MinorTag has modest reach and zero friction.",
+          "status": "active",
+          "target": "normal"
+        },
+        {
+          "actual": "zombie",
+          "assertion_kind": "zone",
+          "case_id": "zone_quadrants_and_healthy_spine",
+          "concept": "DeadContract",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "DeadContract is an unreferenced explicit record.",
+          "status": "active",
+          "target": "zombie"
+        }
+      ]
+    }
+  ],
+  "rule_metrics": [
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "COHESION_BLOAT",
+      "tp": 2
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "CONFIG_SPRAWL",
+      "tp": 2
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "CONSTRUCTOR_BYPASS",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "CROSS_BOUNDARY_REPARSE",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "DEAD_CARRIER",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "HEALTHY_SPINE",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 3,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 0.625,
+      "tag": "PARALLEL_SHADOWS",
+      "tp": 5
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "PRIVATE_BYPASS",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "SCHEMA_CHURN",
+      "tp": 2
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "TRIVIAL_CARRIER",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "UNREACHABLE_ISLAND",
+      "tp": 1
+    },
+    {
+      "f1_active": 1.0,
+      "fn_active": 0,
+      "fn_known_gap": 0,
+      "fp": 0,
+      "precision": 1.0,
+      "recall_active": 1.0,
+      "recall_total": 1.0,
+      "tag": "ZOMBIE_MODEL",
+      "tp": 1
+    }
+  ],
+  "schema_version": "codespine-corpus-eval/v1",
+  "topology_pairs": [
+    {
+      "concept": "SecretToken",
+      "flat_parse_errors": 0,
+      "flat_passed": true,
+      "flat_present": true,
+      "flat_spine": 29.88,
+      "flat_status": "active",
+      "flat_tags": [],
+      "flat_zone": "normal",
+      "match_by": "shell_name",
+      "max_spine_delta": 1.0,
+      "multi_parse_errors": 0,
+      "multi_passed": true,
+      "multi_present": true,
+      "multi_spine": 29.88,
+      "multi_tags": [
+        "PRIVATE_BYPASS"
+      ],
+      "multi_zone": "normal",
+      "pair_id": "pair_bypass_bloat_topology",
+      "rationale": "Without explicit components, cross-subpackage imports trigger PRIVATE_BYPASS while same-package _internal imports remain valid collaboration, with matching spine_score.",
+      "spine_delta": 0.0
+    },
+    {
+      "concept": "WorkspaceContext",
+      "flat_parse_errors": 0,
+      "flat_passed": true,
+      "flat_present": true,
+      "flat_spine": 53.39,
+      "flat_status": "active",
+      "flat_tags": [
+        "COHESION_BLOAT"
+      ],
+      "flat_zone": "normal",
+      "match_by": "shell_name",
+      "max_spine_delta": 1.0,
+      "multi_parse_errors": 0,
+      "multi_passed": true,
+      "multi_present": true,
+      "multi_spine": 53.39,
+      "multi_tags": [
+        "COHESION_BLOAT"
+      ],
+      "multi_zone": "normal",
+      "pair_id": "pair_bypass_bloat_topology",
+      "rationale": "COHESION_BLOAT groups by objective module_id (>= 4 modules) when components are unset, matching across multi and flat layouts.",
+      "spine_delta": 0.0
+    },
+    {
+      "concept": "LedgerEvent",
+      "flat_parse_errors": 0,
+      "flat_passed": true,
+      "flat_present": true,
+      "flat_spine": 60.87,
+      "flat_status": "active",
+      "flat_tags": [
+        "HEALTHY_SPINE"
+      ],
+      "flat_zone": "healthy_spine",
+      "match_by": "shell_name",
+      "max_spine_delta": 1.0,
+      "multi_parse_errors": 0,
+      "multi_passed": true,
+      "multi_present": true,
+      "multi_spine": 60.87,
+      "multi_tags": [
+        "HEALTHY_SPINE"
+      ],
+      "multi_zone": "healthy_spine",
+      "pair_id": "pair_healthy_spine_topology",
+      "rationale": "Objective graph metrics keep LedgerEvent in healthy_spine with identical spine_score across multi and flat layouts.",
+      "spine_delta": 0.0
+    }
+  ],
+  "totals": {
+    "active_failures": 0,
+    "case_count": 26,
+    "fn_active": 0,
+    "fn_known_gap": 3,
+    "fp": 0,
+    "parse_error_count": 0,
+    "stale_known_gaps": 0,
+    "topology_pair_count": 2,
+    "tp": 19,
+    "unexpected_parse_error_cases": 0
+  },
+  "zone_metrics": [
+    {
+      "active_passed": 1,
+      "active_total": 1,
+      "gap_passed": 0,
+      "gap_total": 0,
+      "zone": "healthy_spine"
+    },
+    {
+      "active_passed": 1,
+      "active_total": 1,
+      "gap_passed": 0,
+      "gap_total": 0,
+      "zone": "local_friction"
+    },
+    {
+      "active_passed": 1,
+      "active_total": 1,
+      "gap_passed": 0,
+      "gap_total": 0,
+      "zone": "normal"
+    },
+    {
+      "active_passed": 1,
+      "active_total": 1,
+      "gap_passed": 0,
+      "gap_total": 0,
+      "zone": "refactor_hotspot"
+    },
+    {
+      "active_passed": 3,
+      "active_total": 3,
+      "gap_passed": 0,
+      "gap_total": 0,
+      "zone": "zombie"
+    }
+  ]
+}

@@ -313,7 +313,6 @@ def _classify_class_role(
     *,
     kind: TypeKind,
     fields: tuple[str, ...],
-    method_count: int,
     has_non_serial_method: bool,
     has_public_behavior_method: bool,
     exception_names: set[str],
@@ -325,9 +324,7 @@ def _classify_class_role(
         return "interface", False
     if not fields:
         return "behavior", False
-    structural_behavior = (kind == "class" and has_public_behavior_method) or (
-        method_count >= 3 and method_count > len(fields)
-    )
+    structural_behavior = kind == "class" and has_public_behavior_method
     if node.name.endswith(BEHAVIOR_CLASS_SUFFIXES) and (kind == "class" or has_non_serial_method):
         return "behavior", not structural_behavior
     if structural_behavior:
@@ -469,7 +466,6 @@ class PythonAstExtractor:
                         stmt,
                         kind=kind,
                         fields=fields,
-                        method_count=method_count,
                         has_non_serial_method=has_non_serial,
                         has_public_behavior_method=has_public,
                         exception_names=exception_names,

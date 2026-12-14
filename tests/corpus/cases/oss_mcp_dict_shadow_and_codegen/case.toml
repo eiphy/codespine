@@ -1,0 +1,22 @@
+id = "oss_mcp_dict_shadow_and_codegen"
+title = "Server BaseModel vs client raw-dict shadow and codegen exclusion"
+category = "oss_pattern"
+description = "Server defines a typed authorization request while client builds a matching raw dict; generated wire file is skipped."
+inspired_by = "mcp-python-sdk AuthorizationRequest dict shadow and generated protocol modules"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "GrantRequest"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "Client hand-assembles a raw dict overlapping all server GrantRequest fields."
+
+[[tag_assertions]]
+concept = "WireDuplicateAlpha"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "Generated wire modules carrying do-not-edit headers must be skipped automatically."

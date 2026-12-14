@@ -677,7 +677,7 @@ def test_cli_version_flag_matches_package_version(
 ) -> None:
     import codespine
 
-    assert codespine.__version__ == "0.1.0"
+    assert codespine.__version__ == "0.1.1"
     for flag in ("--version", "-V"):
         rc = main([flag])
         assert rc == 0

@@ -1,0 +1,22 @@
+id = "oss_crewai_lifecycle_copies"
+title = "Unlinked multi-stage lifecycle models with renamed fields"
+category = "oss_pattern"
+description = "Three separate lifecycle BaseModels copy shared step fields and manually rename tool attributes."
+inspired_by = "crewAI PlanStep / TodoItem / TodoExecutionResult"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "TodoState"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "Unlinked lifecycle models copy shared step specification fields without inheritance."
+
+[[tag_assertions]]
+concept = "TodoState"
+match_by = "shell_name"
+tag = "SCHEMA_CHURN"
+expect = "present"
+status = "active"
+rationale = "Manual conversion renames planned_tool to executed_tool across parallel lifecycle shells."

@@ -482,7 +482,7 @@ class CodeFacts:
         return cls.from_dict(_expect_mapping(loaded, "CodeFacts"))
 
 
-def _match_component_boundary(module_id: str, components: Sequence[str]) -> str | None:
+def match_component_boundary(module_id: str, components: Sequence[str]) -> str | None:
     for raw_pat in components:
         pat = raw_pat.strip()
         if not pat:
@@ -514,7 +514,7 @@ def assign_component_hierarchy(
         root_scope = mod.root_scope or mod.module_id.split(".")[0]
         pkg_parts = [part for part in mod.package_id.split(".") if part]
         naive_default = root_scope if len(pkg_parts) <= 1 else f"{pkg_parts[0]}.{pkg_parts[1]}"
-        explicit_comp = _match_component_boundary(mod.module_id, components) if components else None
+        explicit_comp = match_component_boundary(mod.module_id, components) if components else None
         if explicit_comp is not None:
             component_id = explicit_comp
         elif mod.component_id and mod.component_id != naive_default:

@@ -1,0 +1,14 @@
+id = "pair_private_bypass_fp"
+title = "PRIVATE_BYPASS false positive guard via public __init__ facade"
+category = "rule_pair"
+description = "External component imports through auth's public __init__.py re-export instead of _internal."
+inspired_by = "PRIVATE_BYPASS rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "LedgerToken"
+match_by = "shell_name"
+tag = "PRIVATE_BYPASS"
+expect = "absent"
+status = "active"
+rationale = "Importing a re-exported model from the package facade is clean boundary usage."

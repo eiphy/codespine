@@ -1,0 +1,22 @@
+id = "pair_cross_boundary_reparse_fp"
+title = "CROSS_BOUNDARY_REPARSE false positive guard for shared loader and runtime JSON"
+category = "rule_pair"
+description = "Shared in-repo loader counts once and repo-written runtime JSON is excluded from reparse alerts."
+inspired_by = "CROSS_BOUNDARY_REPARSE rule"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "configs/shared_rules.yaml"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "absent"
+status = "active"
+rationale = "All callers reuse one shared loader function, yielding a single parse point."
+
+[[tag_assertions]]
+concept = "state/checkpoint.json"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "absent"
+status = "active"
+rationale = "Runtime JSON written inside the repository is not an external config reparse."

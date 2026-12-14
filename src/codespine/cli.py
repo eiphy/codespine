@@ -80,6 +80,11 @@ def _add_common_scan_args(
         action="store_true",
         help="Ignore config files on disk and run with built-in default preset.",
     )
+    subparser.add_argument(
+        "--ignore-components",
+        action="store_true",
+        help="Ignore configured components patterns while keeping all other config settings.",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -445,6 +450,7 @@ def _run_analyze(args: argparse.Namespace) -> int:
             md_token_budget=analyze_budget,
             config_path=args.config,
             no_config=bool(args.no_config),
+            ignore_components=bool(args.ignore_components),
         )
         facts, report = analyze_paths(targets, options)
     except (GateRuleError, ConfigError, TargetPathError, ValueError, OSError) as exc:

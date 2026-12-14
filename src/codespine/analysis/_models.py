@@ -16,6 +16,7 @@ from codespine.ir.facts import (
     ModuleFacts,
     TypeFact,
     is_single_private,
+    match_component_boundary,
 )
 from codespine.ir.report import (
     ConceptRelation,
@@ -41,6 +42,7 @@ GENERIC_FIELD_WEIGHT_CAP = 0.25
 COHESION_MIN_FIELDS = 12
 COHESION_CARRIER_MIN_KEYS = 10
 COHESION_MIN_COMPONENTS = 3
+COHESION_MIN_MODULES = 4
 COHESION_MIN_FUNCTIONS = 4
 COHESION_MAX_READ_RATIO = 0.20
 COHESION_MAX_PAIR_JACCARD = 0.15
@@ -76,6 +78,7 @@ __all__ = [
     "COHESION_MAX_PAIR_JACCARD",
     "COHESION_MAX_READ_RATIO",
     "COHESION_MIN_COMPONENTS",
+    "COHESION_MIN_MODULES",
     "COHESION_MIN_FIELDS",
     "COHESION_MIN_FUNCTIONS",
     "CROSS_COMP_CONV_MIN_NON_GENERIC",
@@ -105,6 +108,7 @@ __all__ = [
     "compute_field_idf",
     "compute_field_idf_from_sets",
     "detect_hub_barriers",
+    "encapsulation_boundary",
     "is_single_private",
     "is_test_module",
     "jaccard",
@@ -128,6 +132,16 @@ def module_component_id(mod: ModuleFacts) -> str:
     """Return subsystem component_id for a ModuleFacts entry."""
 
     return mod.component_id or module_root_scope(mod)
+
+
+def encapsulation_boundary(mod: ModuleFacts, *, explicit_components: Sequence[str] = ()) -> str:
+    """Return explicit configured component boundary or real Python package_id."""
+
+    if explicit_components:
+        matched = match_component_boundary(mod.module_id, explicit_components)
+        if matched is not None:
+            return matched
+    return mod.package_id or mod.module_id
 
 
 def is_test_module(file_path: str, module_id: str) -> bool:

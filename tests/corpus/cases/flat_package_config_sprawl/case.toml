@@ -1,0 +1,22 @@
+id = "flat_package_config_sprawl"
+title = "Flat package multi-module CONFIG_SPRAWL detection"
+category = "rule_pair"
+description = "Single-level flat package reads a shared env var across two business modules while isolating another env var inside a dedicated config module."
+inspired_by = "module-based CONFIG_SPRAWL without component guessing"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "FLAT_SHARED_TOKEN"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "present"
+status = "active"
+rationale = "Two non-config business modules in a flat package reading the same env var directly must trigger CONFIG_SPRAWL."
+
+[[tag_assertions]]
+concept = "DEDICATED_API_KEY"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "absent"
+status = "active"
+rationale = "Single read inside dedicated config.py must not trigger CONFIG_SPRAWL."

@@ -1,0 +1,22 @@
+id = "gap_sqlalchemy_sqlmodel_orm"
+title = "Known gap: SQLAlchemy 2.0 DeclarativeBase and SQLModel ORM models"
+category = "known_gap"
+description = "SQLAlchemy 2.0 DeclarativeBase (Mapped[T]) and SQLModel table classes with a helper method are not recognized as explicit data model markers."
+inspired_by = "SQLAlchemy 2.0 / SQLModel modeling ecosystem backlog"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "AccountRow"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "known_gap"
+rationale = "DeclarativeBase is missing from _DATA_MODEL_BASES, so AccountRow with a helper method drops to behavior."
+
+[[tag_assertions]]
+concept = "SubscriptionRow"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "known_gap"
+rationale = "SQLModel is missing from _DATA_MODEL_BASES, so SubscriptionRow with a helper method drops to behavior."

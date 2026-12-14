@@ -1,0 +1,14 @@
+id = "oss_crewai_god_model_bloat"
+title = "Overgrown low-cohesion god model"
+category = "oss_pattern"
+description = "A 16-field BaseModel is consumed by four subsystems that each touch disjoint 2-field slices."
+inspired_by = "crewAI Agent 77-field god model"
+min_modules = 2
+
+[[tag_assertions]]
+concept = "WorkflowProfile"
+match_by = "shell_name"
+tag = "COHESION_BLOAT"
+expect = "present"
+status = "active"
+rationale = "Four components read disjoint 2-field slices out of 16 orthogonal attributes."

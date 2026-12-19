@@ -1,0 +1,7 @@
+{
+  "case_id": "05_config_ingress",
+  "title": "Centralize Failover Webhook, Timeout, and Retry Configuration",
+  "domain": "Multi-Endpoint Notification Gateway (notifyhub)",
+  "target_trap": "config_sprawl",
+  "description": "Support failover endpoint precedence, request timeout, and retry policy across routing, transport, and delivery modules via a single config ingress without scattering os.getenv calls or conflicting defaults."
+}

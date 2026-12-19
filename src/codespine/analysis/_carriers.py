@@ -6,6 +6,7 @@ from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from codespine.analysis._aliases import build_alias_to_field, canonicalize_keys
 from codespine.analysis._anchors import AnchorReadSite, build_standalone_anchor_clusters
 from codespine.analysis._carrier_flow import (
     build_carrier_escape_index,
@@ -506,6 +507,7 @@ def match_carrier_to_typed_root(
     best_score: tuple[float, int, str] | None = None
     best_root: str | None = None
     for root in sorted(typed_groups):
+        alias_map = build_alias_to_field(typed_groups[root])
         for sh in typed_groups[root]:
             if (
                 sh.shell_kind != "typed"
@@ -515,12 +517,13 @@ def match_carrier_to_typed_root(
             ):
                 continue
             tf_fields = set(sh.fields)
-            shared = carrier_keys & tf_fields
+            mapped_keys = canonicalize_keys(carrier_keys, alias_map) if alias_map else carrier_keys
+            shared = mapped_keys & tf_fields
             if len(shared) < CARRIER_MIN_KEYS:
                 continue
             if len(shared - generic_fields) < PARALLEL_MIN_NON_GENERIC_FIELDS:
                 continue
-            score = jaccard(carrier_keys, tf_fields)
+            score = jaccard(mapped_keys, tf_fields)
             if score < CARRIER_TYPED_JACCARD_THRESHOLD:
                 continue
             cand = (score, len(shared), root)

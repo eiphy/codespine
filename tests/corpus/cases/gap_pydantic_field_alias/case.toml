@@ -1,8 +1,8 @@
 id = "gap_pydantic_field_alias"
-title = "Known gap: Pydantic Field(alias=...) wire-name mapping"
-category = "known_gap"
-description = "Pydantic BaseModel defines camelCase wire aliases via Field(alias=...) / serialization_alias, which the parser ignores when matching raw-dict shadows."
-inspired_by = "Pydantic alias extraction backlog"
+title = "Pydantic Field(alias=...) wire-name mapping"
+category = "rule_pair"
+description = "Pydantic BaseModel defines camelCase wire aliases via Field(alias=...) and serialization_alias, which normalize onto canonical field names when matching raw-dict shadows."
+inspired_by = "Pydantic alias extraction"
 min_modules = 1
 
 [[tag_assertions]]
@@ -10,5 +10,5 @@ concept = "CustomerPayload"
 match_by = "shell_name"
 tag = "PARALLEL_SHADOWS"
 expect = "present"
-status = "known_gap"
-rationale = "Wire dict uses camelCase aliases (firstName, lastName, emailAddress, accountTier) not yet extracted from Field(alias=...)."
+status = "active"
+rationale = "Wire dict uses camelCase aliases (firstName, lastName, emailAddress, accountTier) extracted from Field(alias=...) and serialization_alias, merging with CustomerPayload as PARALLEL_SHADOWS."

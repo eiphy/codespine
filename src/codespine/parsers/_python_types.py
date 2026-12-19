@@ -117,6 +117,7 @@ _WRAPPER_TYPES: frozenset[str] = frozenset(
         "Dict",
         "type",
         "Type",
+        "Mapped",
     }
 )
 _GENERIC_ROOT_NAMES: frozenset[str] = frozenset(
@@ -147,8 +148,24 @@ _SERIALIZATION_PATTERN_RE = re.compile(
 _CONFIG_FILE_RE = re.compile(r"^[A-Za-z0-9_./-]+\.(?:ya?ml|json)$")
 _SCHEMA_VERSION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/v\d+(?:\.\d+)*$")
 _PATH_CTOR_TAILS: frozenset[str] = frozenset({"Path", "PurePath", "PurePosixPath", "PosixPath"})
-_DATA_MODEL_BASES: frozenset[str] = frozenset(
-    {"TypedDict", "NamedTuple", "BaseModel", "BaseSettings"}
+_ORM_MODEL_BASES: frozenset[str] = frozenset(
+    {"DeclarativeBase", "DeclarativeBaseNoMeta", "SQLModel"}
+)
+_DATA_MODEL_BASES: frozenset[str] = (
+    frozenset({"TypedDict", "NamedTuple", "BaseModel", "BaseSettings"}) | _ORM_MODEL_BASES
+)
+_DJANGO_MODEL_FQNS: frozenset[str] = frozenset(
+    {
+        "django.db.models.Model",
+        "django.contrib.gis.db.models.Model",
+        "django.db.models.base.Model",
+    }
+)
+_SQLALCHEMY_DECLARATIVE_BASE_FQNS: frozenset[str] = frozenset(
+    {
+        "sqlalchemy.orm.declarative_base",
+        "sqlalchemy.ext.declarative.declarative_base",
+    }
 )
 _ATTRS_MODULES: frozenset[str] = frozenset({"attr", "attrs"})
 _ATTRS_DECORATORS: frozenset[str] = frozenset(
@@ -248,12 +265,55 @@ def _is_attrs_decorator(dec: ast.expr, import_map: Mapping[str, str] | None) -> 
     return len(parts) >= 2 and parts[0] in _ATTRS_MODULES and parts[-1] in _ATTRS_DECORATORS
 
 
+def is_django_model_class(
+    node: ast.ClassDef,
+    import_map: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True when `node` inherits from an import-verified Django ORM Model base."""
+
+    for base in node.bases:
+        raw = dotted_name(base)
+        if raw and _resolve_head(raw, import_map) in _DJANGO_MODEL_FQNS:
+            return True
+    return False
+
+
+def is_orm_model_class(
+    node: ast.ClassDef,
+    import_map: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True for SQLAlchemy DeclarativeBase, SQLModel, or verified Django ORM models."""
+
+    for base in node.bases:
+        raw = dotted_name(base)
+        if raw and raw.split(".")[-1] in _ORM_MODEL_BASES:
+            return True
+    return is_django_model_class(node, import_map)
+
+
+def is_sqlalchemy_declarative_base_call(
+    call: ast.Call,
+    import_map: Mapping[str, str] | None = None,
+) -> bool:
+    """Return True when `call` invokes an import-verified SQLAlchemy `declarative_base()`."""
+
+    raw = dotted_name(call.func)
+    if not raw:
+        return False
+    resolved = _resolve_head(raw, import_map)
+    return resolved in _SQLALCHEMY_DECLARATIVE_BASE_FQNS or (
+        resolved.startswith("sqlalchemy.") and resolved.endswith(".declarative_base")
+    )
+
+
 def has_data_model_marker(node: ast.ClassDef, import_map: Mapping[str, str] | None = None) -> bool:
-    """Return True for dataclass, attrs, NamedTuple, TypedDict, pydantic, or msgspec types."""
+    """Return True for dataclass, attrs, NamedTuple, TypedDict, pydantic, msgspec, or ORM types."""
 
     if "dataclass" in decorator_tails(node.decorator_list):
         return True
     if any(_is_attrs_decorator(dec, import_map) for dec in node.decorator_list):
+        return True
+    if is_orm_model_class(node, import_map):
         return True
     for base in node.bases:
         raw = dotted_name(base)

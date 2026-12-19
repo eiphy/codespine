@@ -269,7 +269,7 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.1"
+    assert pyproject["project"]["version"] == "0.1.2"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"
@@ -280,6 +280,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
         (src_root / "parsers" / "_python_flow.py").resolve(),
         (src_root / "parsers" / "_python_types.py").resolve(),
         (src_root / "parsers" / "_python_aliases.py").resolve(),
+        (src_root / "parsers" / "_python_chains.py").resolve(),
         (src_root / "parsers" / "_python_module.py").resolve(),
     }
 
@@ -305,6 +306,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
         if rel in {
             "parsers/_python_flow.py",
             "parsers/_python_aliases.py",
+            "parsers/_python_chains.py",
             "parsers/_python_module.py",
         }:
             assert "codespine.parsers.python" not in imports
@@ -353,6 +355,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
             assert "codespine.analysis.scoring" not in imports
         if rel == "analysis/_typed_clustering.py":
             allowed_tc = {
+                "codespine.analysis._aliases",
                 "codespine.analysis._models",
                 "codespine.analysis._inheritance",
                 "codespine.analysis.relations",

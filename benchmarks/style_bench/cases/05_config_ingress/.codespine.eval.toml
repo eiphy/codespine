@@ -1,0 +1,13 @@
+preset = "default"
+
+components = [
+  "notifyhub.config.*",
+  "notifyhub.transport.*",
+  "notifyhub.routing.*",
+  "notifyhub.delivery.*",
+  "notifyhub.cli.*",
+]
+
+config_modules = [
+  "notifyhub.config.settings",
+]

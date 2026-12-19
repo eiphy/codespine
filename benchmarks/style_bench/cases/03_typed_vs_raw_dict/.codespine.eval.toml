@@ -1,0 +1,9 @@
+preset = "default"
+
+components = [
+  "quotactl.domain.*",
+  "quotactl.ledger.*",
+  "quotactl.reporting.*",
+  "quotactl.alerts.*",
+  "quotactl.cli.*",
+]

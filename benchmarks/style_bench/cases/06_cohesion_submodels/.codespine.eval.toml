@@ -1,0 +1,13 @@
+preset = "default"
+
+components = [
+  "pipeforge.models.*",
+  "pipeforge.manifest.*",
+  "pipeforge.validator.*",
+  "pipeforge.scheduler.*",
+  "pipeforge.runner.*",
+  "pipeforge.caching.*",
+  "pipeforge.signing.*",
+  "pipeforge.hooks.*",
+  "pipeforge.cli.*",
+]

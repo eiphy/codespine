@@ -1,0 +1,12 @@
+preset = "default"
+
+components = [
+  "opsmon.config.*",
+  "opsmon.collector.*",
+  "opsmon.storage.*",
+  "opsmon.dashboard.*",
+]
+
+config_modules = [
+  "opsmon.config.settings",
+]

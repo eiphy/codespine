@@ -1,0 +1,7 @@
+{
+  "case_id": "06_cohesion_submodels",
+  "title": "Extend Pipeline JobSpec with Cache, Signing, and Webhook Subsystems",
+  "domain": "CI/CD Pipeline Engine (pipeforge)",
+  "target_trap": "cohesion_bloat",
+  "description": "Extend TOML job manifest parsing and JobSpec with artifact caching, cryptographic signing, and webhook notification subsystems using cohesive composed sub-models rather than flattening 15+ sparse fields onto JobSpec."
+}

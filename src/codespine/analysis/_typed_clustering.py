@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from codespine.analysis._aliases import canonicalize_typed_pair
 from codespine.analysis._inheritance import (
     filter_lineage_merge_adj,
     is_exempt_dto_projection,
@@ -45,19 +46,18 @@ def _collect_parallel_edges(
     raw_meta: dict[tuple[str, str], _ParallelEdgeMeta] = {}
 
     for idx, shell_a in enumerate(public_data_shells):
-        fields_a = set(shell_a.fields)
-        if len(fields_a) < PARALLEL_MIN_SHARED_FIELDS:
+        if len(shell_a.fields) < PARALLEL_MIN_SHARED_FIELDS:
             continue
         qa = shell_a.identifier
         for shell_b in public_data_shells[idx + 1 :]:
             if shell_a.module_id == shell_b.module_id:
                 continue
-            fields_b = set(shell_b.fields)
-            if len(fields_b) < PARALLEL_MIN_SHARED_FIELDS:
+            if len(shell_b.fields) < PARALLEL_MIN_SHARED_FIELDS:
                 continue
             qb = shell_b.identifier
             if ancestors_by_qname and shares_in_repo_lineage(qa, qb, ancestors_by_qname):
                 continue
+            fields_a, fields_b = canonicalize_typed_pair(shell_a, shell_b)
             shared = fields_a & fields_b
             if len(shared) < PARALLEL_MIN_SHARED_FIELDS:
                 continue

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 
+from codespine.analysis._attr_chains import resolve_attr_chain_type
 from codespine.analysis._models import (
     IGNORED_ALIASES,
     ClusterShell,
@@ -199,6 +200,7 @@ def expand_in_repo_inheritance(
         merged_fields: list[str] = []
         seen_fields: set[str] = set()
         merged_refs: dict[str, tuple[str, ...]] = {}
+        merged_aliases: dict[str, tuple[str, ...]] = {}
         origins: dict[str, list[str]] = defaultdict(list)
 
         for aq in anc_qnames:
@@ -212,8 +214,11 @@ def expand_in_repo_inheritance(
                 if aq not in origins[fname]:
                     origins[fname].append(aq)
             for fname, frefs in anc_tf.field_type_refs.items():
-                if frefs:
+                if frefs and not (fname.startswith("__") and not fname.endswith("__")):
                     merged_refs[fname] = frefs
+            for fname, faliases in anc_tf.field_aliases.items():
+                if faliases:
+                    merged_aliases[fname] = faliases
 
         for fname in orig_tf.fields:
             if fname not in seen_fields:
@@ -222,10 +227,23 @@ def expand_in_repo_inheritance(
         for fname, frefs in orig_tf.field_type_refs.items():
             if frefs:
                 merged_refs[fname] = frefs
+        # Matches field_type_refs semantics: without IR tombstones, child opt-outs are ignored.
+        for fname, faliases in orig_tf.field_aliases.items():
+            if faliases:
+                merged_aliases[fname] = faliases
 
         final_fields = tuple(merged_fields)
         valid_set = set(final_fields)
-        final_refs = {k: v for k, v in merged_refs.items() if k in valid_set}
+        final_refs = {
+            k: v for k, v in merged_refs.items() if not (k.startswith("__") and k.endswith("__"))
+        }
+        final_aliases: dict[str, tuple[str, ...]] = {}
+        for k in sorted(merged_aliases):
+            if k not in valid_set:
+                continue
+            cleaned = tuple(sorted({alias for alias in merged_aliases[k] if alias and alias != k}))
+            if cleaned:
+                final_aliases[k] = cleaned
         if origins:
             field_origins_by_qname[qname] = {k: tuple(v) for k, v in origins.items()}
 
@@ -246,6 +264,7 @@ def expand_in_repo_inheritance(
             and new_role == orig_tf.role
             and final_fields == orig_tf.fields
             and final_refs == orig_tf.field_type_refs
+            and final_aliases == orig_tf.field_aliases
         ):
             expanded_by_qname[qname] = orig_tf
         else:
@@ -255,6 +274,7 @@ def expand_in_repo_inheritance(
                 role=new_role,
                 fields=final_fields,
                 field_type_refs=final_refs,
+                field_aliases=final_aliases,
             )
 
     new_modules: list[ModuleFacts] = []
@@ -355,6 +375,9 @@ def build_typed_read_index(
     by_qname: Mapping[str, ClusterShell],
     lineage: InheritanceLineage | None,
     is_test_fn_mod: Mapping[str, bool],
+    var_to_type: Mapping[tuple[str, str], str] | None = None,
+    holder_by_qname: Mapping[str, tuple[ModuleFacts, TypeFact]] | None = None,
+    resolve_ref: Callable[[str, ModuleFacts], str | None] | None = None,
 ) -> TypedReadIndex:
     """Scan all modules once to index typed attribute/key reads (with Liskov ancestor credit)."""
 
@@ -380,6 +403,28 @@ def build_typed_read_index(
             per_root: dict[str, set[str]] = defaultdict(set)
             for aa in fn.attr_accesses:
                 if aa.mode != "read" or aa.var_name in IGNORED_ALIASES:
+                    continue
+                if "." in aa.var_name:
+                    if var_to_type is None or holder_by_qname is None or resolve_ref is None:
+                        continue
+                    owner_q = resolve_attr_chain_type(
+                        fq,
+                        aa.var_name,
+                        var_to_type=var_to_type,
+                        holder_by_qname=holder_by_qname,
+                        resolve_ref=resolve_ref,
+                        var_to_shell=var_to_shell,
+                    )
+                    if owner_q is None:
+                        continue
+                    if owner_q in by_qname:
+                        per_root[uf.find(owner_q)].add(aa.attr)
+                    if lineage is not None:
+                        for anc_q in lineage.field_origins_by_qname.get(owner_q, {}).get(
+                            aa.attr, ()
+                        ):
+                            if anc_q in by_qname:
+                                per_root[uf.find(anc_q)].add(aa.attr)
                     continue
                 vkey = (fq, aa.var_name)
                 if (r := var_to_root.get(vkey)) is not None:

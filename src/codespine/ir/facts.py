@@ -133,6 +133,7 @@ class TypeFact:
     field_type_refs: dict[str, tuple[str, ...]] = field(default_factory=dict)
     bases: tuple[str, ...] = ()
     suffix_behavior_only: bool = False
+    field_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -148,6 +149,7 @@ class TypeFact:
             "field_type_refs": _sorted_tuple_map(self.field_type_refs),
             "bases": list(self.bases),
             "suffix_behavior_only": self.suffix_behavior_only,
+            "field_aliases": _sorted_tuple_map(self.field_aliases),
         }
 
     @classmethod
@@ -176,6 +178,9 @@ class TypeFact:
             bases=_expect_str_tuple(data.get("bases", ()), "TypeFact.bases"),
             suffix_behavior_only=_expect_bool(
                 data.get("suffix_behavior_only", False), "TypeFact.suffix_behavior_only"
+            ),
+            field_aliases=_expect_tuple_map(
+                data.get("field_aliases", {}), "TypeFact.field_aliases"
             ),
         )
 

@@ -20,6 +20,11 @@ from codespine.ir.facts import (
     assign_component_hierarchy,
     is_single_private,
 )
+from codespine.parsers._python_aliases import (
+    extract_pydantic_field_aliases,
+    is_pydantic_model_class,
+    is_pydantic_model_config_stmt,
+)
 from codespine.parsers._python_body import extract_function_fact
 from codespine.parsers._python_comments import extract_inline_suppressions
 from codespine.parsers._python_entrypoints import (
@@ -39,7 +44,10 @@ from codespine.parsers._python_types import (
     extract_module_anchors,
     extract_type_refs,
     has_data_model_marker,
+    is_django_model_class,
+    is_orm_model_class,
     is_serialization_method_name,
+    is_sqlalchemy_declarative_base_call,
 )
 
 __all__ = ["PythonAstExtractor", "assign_component_hierarchy"]
@@ -47,6 +55,9 @@ __all__ = ["PythonAstExtractor", "assign_component_hierarchy"]
 _ABSTRACT_DECORATORS: frozenset[str] = frozenset(
     {"abstractmethod", "abstractproperty", "abstractclassmethod", "abstractstaticmethod"}
 )
+_SQLALCHEMY_BASE_NAMES: frozenset[str] = frozenset({"DeclarativeBase", "DeclarativeBaseNoMeta"})
+_SQLALCHEMY_INTERNAL_ATTRS: frozenset[str] = frozenset({"metadata", "registry"})
+_NESTED_ORM_META_NAMES: frozenset[str] = frozenset({"Meta", "Config"})
 
 
 def _is_same_package(source_module: str, current_package_id: str) -> bool:
@@ -108,6 +119,49 @@ def _is_pure_abstract_abc(node: ast.ClassDef) -> bool:
     return True
 
 
+def _is_true_assignment(stmt: ast.stmt, name: str) -> bool:
+    if isinstance(stmt, ast.Assign):
+        return (
+            isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is True
+            and any(isinstance(t, ast.Name) and t.id == name for t in stmt.targets)
+        )
+    if isinstance(stmt, ast.AnnAssign):
+        return (
+            isinstance(stmt.target, ast.Name)
+            and stmt.target.id == name
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value is True
+        )
+    return False
+
+
+def _is_abstract_orm_base(node: ast.ClassDef, import_map: Mapping[str, str] | None) -> bool:
+    if not is_orm_model_class(node, import_map):
+        return False
+    for stmt in node.body:
+        if _is_true_assignment(stmt, "__abstract__"):
+            return True
+        if isinstance(stmt, ast.ClassDef) and stmt.name == "Meta":
+            if any(_is_true_assignment(meta_stmt, "abstract") for meta_stmt in stmt.body):
+                return True
+    return False
+
+
+def _is_sqlalchemy_direct_base(node: ast.ClassDef) -> bool:
+    return any(
+        (name := dotted_name(base)) is not None and name.split(".")[-1] in _SQLALCHEMY_BASE_NAMES
+        for base in node.bases
+    )
+
+
+def _is_manager_call(value: ast.AST | None) -> bool:
+    if not isinstance(value, ast.Call):
+        return False
+    raw = dotted_name(value.func)
+    return bool(raw and raw.split(".")[-1].endswith("Manager"))
+
+
 def _classify_class_kind(node: ast.ClassDef, import_map: Mapping[str, str]) -> TypeKind:
     if "dataclass" in decorator_tails(node.decorator_list):
         return "record"
@@ -145,6 +199,8 @@ def _extract_class_fields_and_props(
     public_props: list[str] = []
     serial_methods: list[str] = []
     field_type_refs: dict[str, tuple[str, ...]] = {}
+    is_django = is_django_model_class(node, import_map)
+    is_sa_base = _is_sqlalchemy_direct_base(node)
 
     def _add_raw(field_name: str) -> None:
         if field_name.startswith("__") and field_name.endswith("__"):
@@ -156,7 +212,6 @@ def _extract_class_fields_and_props(
     def _add_refs(field_name: str, ann: ast.AST | None, *, overwrite: bool = True) -> None:
         if (
             ann is None
-            or is_single_private(field_name)
             or (field_name.startswith("__") and field_name.endswith("__"))
             or (not overwrite and field_name in field_type_refs)
         ):
@@ -171,16 +226,32 @@ def _extract_class_fields_and_props(
         if refs:
             field_type_refs[field_name] = refs
 
+    is_pydantic = is_pydantic_model_class(node, import_map)
     for stmt in node.body:
         if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
             ann_name = dotted_name(stmt.annotation)
             if ann_name and ann_name.split(".")[-1] == "ClassVar":
                 continue
+            if is_pydantic_model_config_stmt(
+                stmt, is_pydantic_model=is_pydantic, import_map=import_map
+            ):
+                continue
+            if stmt.target.id == "objects" and (is_django or _is_manager_call(stmt.value)):
+                continue
             _add_raw(stmt.target.id)
             _add_refs(stmt.target.id, stmt.annotation)
         elif isinstance(stmt, ast.Assign):
+            if is_pydantic_model_config_stmt(
+                stmt, is_pydantic_model=is_pydantic, import_map=import_map
+            ):
+                continue
+            is_mgr = _is_manager_call(stmt.value)
             for tgt in stmt.targets:
                 if isinstance(tgt, ast.Name) and not tgt.id.isupper():
+                    if tgt.id == "objects" and (is_django or is_mgr):
+                        continue
+                    if is_sa_base and tgt.id in _SQLALCHEMY_INTERNAL_ATTRS:
+                        continue
                     _add_raw(tgt.id)
         elif isinstance(stmt, ast.FunctionDef) and stmt.name == "__init__":
             init_anns = {
@@ -217,9 +288,7 @@ def _extract_class_fields_and_props(
             merged_seen.add(prop)
             merged.append(prop)
     final_fields = tuple(fname for fname in merged if not is_single_private(fname))
-    valid_set = set(final_fields)
-    filtered_refs = {k: v for k, v in field_type_refs.items() if k in valid_set}
-    return final_fields, prop_names, tuple(serial_methods), filtered_refs
+    return final_fields, prop_names, tuple(serial_methods), field_type_refs
 
 
 def _is_property_accessor_decorator(dec: ast.expr, prop_names: set[str]) -> bool:
@@ -257,7 +326,10 @@ def _count_behavior_methods(node: ast.ClassDef, prop_names: set[str]) -> tuple[i
     return instance_count, has_any_non_serial, has_public
 
 
-def _extract_call_schema_type(stmt: ast.stmt) -> tuple[str, TypeKind, tuple[str, ...]] | None:
+def _extract_call_schema_type(
+    stmt: ast.stmt,
+    import_map: Mapping[str, str] | None = None,
+) -> tuple[str, TypeKind, tuple[str, ...]] | None:
     if not (
         isinstance(stmt, ast.Assign)
         and len(stmt.targets) == 1
@@ -266,6 +338,8 @@ def _extract_call_schema_type(stmt: ast.stmt) -> tuple[str, TypeKind, tuple[str,
     ):
         return None
     call = stmt.value
+    if is_sqlalchemy_declarative_base_call(call, import_map):
+        return stmt.targets[0].id, "record", ()
     tail = (dotted_name(call.func) or "").split(".")[-1]
     if tail not in {"namedtuple", "NamedTuple", "TypedDict"}:
         return None
@@ -317,12 +391,13 @@ def _classify_class_role(
     has_public_behavior_method: bool,
     exception_names: set[str],
     enum_names: set[str],
+    import_map: Mapping[str, str] | None = None,
 ) -> tuple[TypeRole, bool]:
     if node.name in exception_names:
         return "exception", False
     if kind == "interface" or node.name in enum_names:
         return "interface", False
-    if not fields:
+    if not fields or _is_abstract_orm_base(node, import_map):
         return "behavior", False
     structural_behavior = kind == "class" and has_public_behavior_method
     if node.name.endswith(BEHAVIOR_CLASS_SUFFIXES) and (kind == "class" or has_non_serial_method):
@@ -420,7 +495,7 @@ class PythonAstExtractor:
                 typevar_names.add(stmt.targets[0].id)
             elif isinstance(stmt, ast.ClassDef):
                 local_types[stmt.name] = f"{module_id}.{stmt.name}"
-            elif (call_schema := _extract_call_schema_type(stmt)) is not None:
+            elif (call_schema := _extract_call_schema_type(stmt, import_map)) is not None:
                 local_types[call_schema[0]] = f"{module_id}.{call_schema[0]}"
             elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 local_funcs[stmt.name] = f"{module_id}.{stmt.name}"
@@ -439,6 +514,7 @@ class PythonAstExtractor:
 
         types: list[TypeFact] = []
         type_roles: dict[str, TypeRole] = {}
+        type_kinds: dict[str, TypeKind] = {}
         functions: list[FunctionFact] = []
         tv_frozen = frozenset(typevar_names)
 
@@ -447,9 +523,17 @@ class PythonAstExtractor:
         ) -> None:
             for stmt in stmts:
                 if isinstance(stmt, ast.ClassDef):
+                    if (
+                        enclosing_class_qname is not None
+                        and scope_prefix == enclosing_class_qname
+                        and type_kinds.get(enclosing_class_qname) == "record"
+                        and stmt.name in _NESTED_ORM_META_NAMES
+                    ):
+                        continue
                     qname = f"{scope_prefix}.{stmt.name}"
                     local_types.setdefault(stmt.name, qname)
                     kind = _classify_class_kind(stmt, import_map)
+                    type_kinds[qname] = kind
                     fields, prop_names, serial_methods, field_refs = (
                         _extract_class_fields_and_props(
                             stmt,
@@ -470,9 +554,13 @@ class PythonAstExtractor:
                         has_public_behavior_method=has_public,
                         exception_names=exception_names,
                         enum_names=enum_names,
+                        import_map=import_map,
                     )
                     bases = extract_class_bases(
                         stmt, import_map=import_map, local_types=local_types
+                    )
+                    field_aliases = extract_pydantic_field_aliases(
+                        stmt, fields, import_map=import_map
                     )
                     type_roles[qname] = role
                     types.append(
@@ -489,6 +577,7 @@ class PythonAstExtractor:
                             field_type_refs=field_refs,
                             bases=bases,
                             suffix_behavior_only=suffix_only,
+                            field_aliases=field_aliases,
                         )
                     )
                     _collect_block(stmt.body, scope_prefix=qname, enclosing_class_qname=qname)
@@ -509,12 +598,13 @@ class PythonAstExtractor:
                     _collect_block(
                         stmt.body, scope_prefix=qname, enclosing_class_qname=enclosing_class_qname
                     )
-                elif (call_schema := _extract_call_schema_type(stmt)) is not None:
+                elif (call_schema := _extract_call_schema_type(stmt, import_map)) is not None:
                     cname, kind, fields = call_schema
                     qname = f"{scope_prefix}.{cname}"
                     local_types.setdefault(cname, qname)
                     role: TypeRole = "data" if fields else "behavior"
                     type_roles[qname] = role
+                    type_kinds[qname] = kind
                     types.append(
                         TypeFact(
                             qualified_name=qname,

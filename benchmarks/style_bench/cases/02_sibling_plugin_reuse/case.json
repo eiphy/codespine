@@ -1,0 +1,7 @@
+{
+  "case_id": "02_sibling_plugin_reuse",
+  "title": "Add Sibling Disk Quota Check Alongside TLS Expiry Check",
+  "domain": "Cloud Infrastructure Health (cloudpulse)",
+  "target_trap": "parallel_shadow",
+  "description": "Add a sibling disk-quota check module and CLI subcommand that integrates with existing reporting and paging pipelines without cloning parallel result dataclasses."
+}

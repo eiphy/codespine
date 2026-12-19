@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 
 from codespine.analysis._anchors import (
@@ -11,6 +11,7 @@ from codespine.analysis._anchors import (
     bind_function_anchors,
     collect_anchor_parse_points,
 )
+from codespine.analysis._attr_chains import build_holder_by_qname, resolve_attr_chain_refs
 from codespine.analysis._carrier_flow import (
     collect_intra_shell_edges,
     detect_return_hub_barriers,
@@ -93,17 +94,22 @@ def _propagate_typed_bindings(
     *,
     reexports: Mapping[str, str] | None = None,
     ancestors_by_qname: Mapping[str, frozenset[str]] | None = None,
-) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
+) -> tuple[
+    dict[tuple[str, str], str],
+    dict[tuple[str, str], str],
+    dict[tuple[str, str], str],
+    dict[str, tuple[ModuleFacts, TypeFact]],
+    Callable[[str, ModuleFacts], str | None],
+]:
     var_to_root: dict[tuple[str, str], str] = {}
     var_to_shell: dict[tuple[str, str], str] = {}
     var_to_type: dict[tuple[str, str], str] = {}
 
-    holder_by_qname: dict[str, tuple[ModuleFacts, TypeFact]] = {}
+    holder_by_qname = build_holder_by_qname(facts)
     all_qnames = dict(by_qname)
     all_names: dict[str, list[ClusterShell]] = {k: list(v) for k, v in by_name.items()}
     for mod in facts.modules:
         for tf in mod.types:
-            holder_by_qname[tf.qualified_name] = (mod, tf)
             if tf.qualified_name not in all_qnames:
                 sh = ClusterShell(
                     shell_kind="typed",
@@ -209,15 +215,17 @@ def _propagate_typed_bindings(
                         continue
                     tgt_key = (fq, edge.target)
                     if "." in edge.source:
-                        obj_name, attr_name = edge.source.split(".", 1)
-                        owner_q = var_to_type.get((fq, obj_name)) or var_to_shell.get(
-                            (fq, obj_name)
+                        resolved_refs = resolve_attr_chain_refs(
+                            fq,
+                            edge.source,
+                            var_to_type=var_to_type,
+                            holder_by_qname=holder_by_qname,
+                            resolve_ref=_to_all,
+                            var_to_shell=var_to_shell,
                         )
-                        owner_entry = holder_by_qname.get(owner_q) if owner_q else None
-                        if owner_entry is not None:
-                            omod, otf = owner_entry
-                            frefs = otf.field_type_refs.get(attr_name)
-                            if frefs and _bind_refs(fq, edge.target, frefs, omod, overwrite=False):
+                        if resolved_refs is not None:
+                            frefs, omod = resolved_refs
+                            if _bind_refs(fq, edge.target, frefs, omod, overwrite=False):
                                 changed = True
                         continue
                     src_key = (fn.qualified_name, edge.source)
@@ -261,7 +269,7 @@ def _propagate_typed_bindings(
                             changed = True
         if not changed:
             break
-    return var_to_root, var_to_shell
+    return var_to_root, var_to_shell, var_to_type, holder_by_qname, _to_all
 
 
 def _assemble_typed_cluster(
@@ -448,6 +456,10 @@ def _build_typed_clusters(
     parse_points: Mapping[str, list[AnchorReadSite]] | None = None,
     unmerged_parallel_peers: Mapping[str, tuple[str, ...]] | None = None,
     explicit_components: Sequence[str] = (),
+    var_to_type: Mapping[tuple[str, str], str] | None = None,
+    var_to_shell: Mapping[tuple[str, str], str] | None = None,
+    holder_by_qname: Mapping[str, tuple[ModuleFacts, TypeFact]] | None = None,
+    resolve_any_ref: Callable[[str, ModuleFacts], str | None] | None = None,
 ) -> tuple[
     list[ConceptCluster],
     dict[str, str],
@@ -489,6 +501,10 @@ def _build_typed_clusters(
         },
         reexports=reexports,
         serial_fn_qnames=build_serialization_qnames(facts),
+        var_to_type=var_to_type if var_to_type is not None else {},
+        var_to_shell=var_to_shell if var_to_shell is not None else {},
+        holder_by_qname=holder_by_qname if holder_by_qname is not None else {},
+        resolve_any_ref=resolve_any_ref,
     )
     _seed_cluster_state(state, facts)
     for mod in facts.modules:
@@ -592,16 +608,18 @@ def cluster_concepts(
     uf, parallel_roots, generic_fields, unmerged_parallel_peers = merge_typed_concepts(
         by_qname, graph, lineage.ancestors_by_qname
     )
-    var_to_root, var_to_typed_shell = _propagate_typed_bindings(
-        facts,
-        uf,
-        by_qname,
-        by_name,
-        fn_by_qname,
-        fn_by_name,
-        hub_barriers,
-        reexports=reexports,
-        ancestors_by_qname=lineage.ancestors_by_qname,
+    var_to_root, var_to_typed_shell, var_to_type, holder_by_qname, resolve_any_ref = (
+        _propagate_typed_bindings(
+            facts,
+            uf,
+            by_qname,
+            by_name,
+            fn_by_qname,
+            fn_by_name,
+            hub_barriers,
+            reexports=reexports,
+            ancestors_by_qname=lineage.ancestors_by_qname,
+        )
     )
     carrier_groups = extract_boundary_carrier_groups(
         facts,
@@ -623,6 +641,9 @@ def cluster_concepts(
         by_qname=by_qname,
         lineage=lineage,
         is_test_fn_mod=mod_is_test,
+        var_to_type=var_to_type,
+        holder_by_qname=holder_by_qname,
+        resolve_ref=resolve_any_ref,
     )
     (
         typed_clusters,
@@ -649,6 +670,10 @@ def cluster_concepts(
         parse_points=parse_points,
         unmerged_parallel_peers=unmerged_parallel_peers,
         explicit_components=explicit_components,
+        var_to_type=var_to_type,
+        var_to_shell=var_to_typed_shell,
+        holder_by_qname=holder_by_qname,
+        resolve_any_ref=resolve_any_ref,
     )
     typed_with_relations = attach_layered_projections(
         typed_clusters,

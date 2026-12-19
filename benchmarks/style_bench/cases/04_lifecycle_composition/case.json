@@ -1,0 +1,7 @@
+{
+  "case_id": "04_lifecycle_composition",
+  "title": "Add Detached Slot Watcher and Stalled Lease Recovery",
+  "domain": "Distributed Task Orchestration (taskflow)",
+  "target_trap": "schema_churn",
+  "description": "Implement detached watcher inspection, stalled lease recovery, and audit logging around the core ClaimedLease contract via clean composition rather than re-copying and renaming lease fields across lifecycle classes."
+}

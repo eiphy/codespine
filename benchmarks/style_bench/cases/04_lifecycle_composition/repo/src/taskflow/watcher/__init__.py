@@ -1,0 +1,1 @@
+"""Detached slot watcher package."""

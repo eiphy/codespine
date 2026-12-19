@@ -1,0 +1,8 @@
+preset = "default"
+
+components = [
+  "cloudpulse.checks.*",
+  "cloudpulse.reporting.*",
+  "cloudpulse.alerting.*",
+  "cloudpulse.cli.*",
+]

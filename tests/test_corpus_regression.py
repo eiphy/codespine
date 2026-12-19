@@ -11,6 +11,8 @@ import pytest
 from codespine.ir._report_items import _PATTERN_TAGS
 from tests.corpus import eval as corpus_eval
 from tests.corpus.schema import (
+    AssertionOutcome,
+    CaseEvaluation,
     EvalReport,
     TopologyPairOutcome,
     compare_reports,
@@ -178,7 +180,7 @@ def test_corpus_full_regression_and_no_stale_known_gaps() -> None:
     assert report.active_failures() == ()
     assert report.totals["fp"] == 0
     assert report.totals["fn_active"] == 0
-    assert report.totals["fn_known_gap"] >= 3
+    assert report.totals["fn_known_gap"] == 0
 
     stale = report.stale_known_gaps()
     assert not stale, (
@@ -266,7 +268,6 @@ def test_eval_report_json_roundtrip_and_compare_reports() -> None:
     mutated_cases = []
     injected_fp = False
     dropped_tp = False
-    promoted_gap = False
     for case in baseline.cases:
         new_tags = []
         for out in case.tag_outcomes:
@@ -278,22 +279,37 @@ def test_eval_report_json_roundtrip_and_compare_reports() -> None:
             ):
                 new_tags.append(replace(out, passed=False, actual="absent"))
                 dropped_tp = True
-            elif (
-                not promoted_gap
-                and out.status == "known_gap"
-                and out.expect == "present"
-                and not out.passed
-            ):
-                new_tags.append(replace(out, passed=True, actual="present"))
-                promoted_gap = True
             else:
                 new_tags.append(out)
         mutated_cases.append(replace(case, tag_outcomes=tuple(new_tags)))
 
-    assert injected_fp and dropped_tp and promoted_gap
+    assert injected_fp and dropped_tp
     mutated_rules = tuple(
         replace(r, recall_total=0.0) if r.tag == "CONFIG_SPRAWL" else r
         for r in baseline.rule_metrics
+    )
+    synthetic_gap_out = AssertionOutcome(
+        case_id="synthetic_gap_case",
+        assertion_kind="tag",
+        concept="SynthGapItem",
+        match_by="shell_name",
+        target="PARALLEL_SHADOWS",
+        expect="present",
+        status="known_gap",
+        passed=False,
+        actual="absent",
+        rationale="Synthetic failing known_gap assertion for promotion guard test.",
+    )
+    synthetic_gap_case = CaseEvaluation(
+        case_id="synthetic_gap_case",
+        category="known_gap",
+        parse_error_count=0,
+        allow_parse_errors=False,
+        concept_count=1,
+        zone_counts={"normal": 1},
+        tag_outcomes=(synthetic_gap_out,),
+        zone_outcomes=(),
+        bound_outcomes=(),
     )
     synthetic_gap_pair = TopologyPairOutcome(
         pair_id="synthetic_gap_pair",
@@ -318,7 +334,14 @@ def test_eval_report_json_roundtrip_and_compare_reports() -> None:
     )
     base_with_gap = replace(
         baseline,
+        cases=(*baseline.cases, synthetic_gap_case),
         topology_pairs=(*baseline.topology_pairs, synthetic_gap_pair),
+    )
+    mutated_cases.append(
+        replace(
+            synthetic_gap_case,
+            tag_outcomes=(replace(synthetic_gap_out, passed=True, actual="present"),),
+        )
     )
     mutated_pairs = (
         *baseline.topology_pairs,
@@ -439,17 +462,37 @@ def test_eval_cli_tables_and_exit_codes(
     assert "Baseline Comparison:" in out_ok
     assert "Promotable known_gaps (0):" in out_ok
 
-    baseline = EvalReport.from_json(BASELINE_PATH.read_text(encoding="utf-8"))
+    gap_corpus = tmp_path / "gap_corpus"
+    _write_case(
+        gap_corpus,
+        "gap_sample",
+        """
+id = "gap_sample"
+title = "Sample failing known gap"
+category = "known_gap"
+description = "Triggers recall_total < 1.0 for CLI exit-code test."
+
+[[tag_assertions]]
+concept = "MissingRow"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "known_gap"
+rationale = "Synthetic miss to verify recall_total_dropped exit code."
+""",
+        {"pkg/mod.py": "x = 1\n"},
+    )
+    gap_report = evaluate_corpus(gap_corpus)
     fake_baseline = tmp_path / "strict_baseline.json"
     strict_rules = tuple(
         replace(r, recall_total=1.0) if r.tag == "PARALLEL_SHADOWS" else r
-        for r in baseline.rule_metrics
+        for r in gap_report.rule_metrics
     )
     fake_baseline.write_text(
-        replace(baseline, rule_metrics=strict_rules).to_json(), encoding="utf-8"
+        replace(gap_report, rule_metrics=strict_rules).to_json(), encoding="utf-8"
     )
 
-    rc_fail = corpus_eval.main(["--compare", str(fake_baseline)])
+    rc_fail = corpus_eval.main(["--corpus-dir", str(gap_corpus), "--compare", str(fake_baseline)])
     out_fail = capsys.readouterr().out
     assert rc_fail == 1
     assert "recall_total_dropped: PARALLEL_SHADOWS" in out_fail

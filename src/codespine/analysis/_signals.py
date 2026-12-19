@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from codespine.analysis._attr_chains import resolve_attr_chain_type
 from codespine.analysis._carriers import WeakCarrierNode, match_carrier_to_typed_root
 from codespine.analysis._models import (
     CARRIER_MIN_KEYS,
@@ -25,6 +26,7 @@ from codespine.ir.facts import (
     CodeFacts,
     FunctionFact,
     ModuleFacts,
+    TypeFact,
     is_single_private,
     match_component_boundary,
 )
@@ -52,6 +54,10 @@ class _ClusterState:
     shell_bounds_map: dict[str, set[str]] = field(default_factory=dict)
     reexports: Mapping[str, str] = field(default_factory=dict)
     serial_fn_qnames: set[str] = field(default_factory=set)
+    var_to_type: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    var_to_shell: Mapping[tuple[str, str], str] = field(default_factory=dict)
+    holder_by_qname: Mapping[str, tuple[ModuleFacts, TypeFact]] = field(default_factory=dict)
+    resolve_any_ref: Callable[[str, ModuleFacts], str | None] | None = None
     fn_ret_roots: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     alias_counts: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
     touched_scopes: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
@@ -280,6 +286,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
 
     for fn in mod.functions:
         fn_roots: set[str] = set()
+        direct_fn_roots: set[str] = set()
         ctor_root: str | None = None
         if (
             fn.is_constructor_for
@@ -289,12 +296,14 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             state.domain_factories[croot].add(fn.qualified_name)
             state.producers[croot].add(fn.qualified_name)
             fn_roots.add(croot)
+            direct_fn_roots.add(croot)
 
         for p in fn.params:
             for ref in p.type_refs:
                 if (sh_id := state.to_shell_id(ref, mod)) is not None:
                     r = state.uf.find(sh_id)
                     fn_roots.add(r)
+                    direct_fn_roots.add(r)
                     state.consumers[r].add(fn.qualified_name)
                     state.shell_mod_reach[sh_id].add(mod.module_id)
                     if not mod_is_test and mod.module_id != state.by_qname[sh_id].module_id:
@@ -304,6 +313,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             if (sh_id := state.to_shell_id(ref, mod)) is not None:
                 r = state.uf.find(sh_id)
                 fn_roots.add(r)
+                direct_fn_roots.add(r)
                 state.producers[r].add(fn.qualified_name)
                 state.shell_mod_reach[sh_id].add(mod.module_id)
                 if not mod_is_test and mod.module_id != state.by_qname[sh_id].module_id:
@@ -315,6 +325,7 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             if (r := state.var_to_root.get((fn.qualified_name, edge.target))) is not None:
                 fn_roots.add(r)
                 if edge.source in state.by_qname:
+                    direct_fn_roots.add(r)
                     state.producers[r].add(fn.qualified_name)
                     state.shell_mod_reach[edge.source].add(mod.module_id)
                     if not mod_is_test and mod.module_id != state.by_qname[edge.source].module_id:
@@ -336,9 +347,11 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                         if mod_bound not in state.shell_bounds_map[r]:
                             state.ext_factory_calls[r] += 1
                     fn_roots.add(r)
+                    direct_fn_roots.add(r)
             elif (sh_id := state.to_shell_id(call.callee, mod)) is not None:
                 r = state.uf.find(sh_id)
                 fn_roots.add(r)
+                direct_fn_roots.add(r)
                 state.producers[r].add(fn.qualified_name)
                 state.shell_mod_reach[sh_id].add(mod.module_id)
                 if not mod_is_test and mod.module_id != state.by_qname[sh_id].module_id:
@@ -360,6 +373,12 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                             )
                         )
 
+            if target and call.return_var and target_qname not in state.hub_barriers:
+                if (
+                    ret_r := state.var_to_root.get((fn.qualified_name, call.return_var))
+                ) is not None:
+                    direct_fn_roots.add(ret_r)
+
             if (
                 call.arg_var
                 and (r := state.var_to_root.get((fn.qualified_name, call.arg_var))) is not None
@@ -368,6 +387,41 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
                     state.boundary_edges[r] += 1
                 state.consumers[r].add(fn.qualified_name)
                 fn_roots.add(r)
+                direct_fn_roots.add(r)
+
+        attr_edge_roots: set[str] = set()
+        for aa in fn.attr_accesses:
+            if aa.var_name in IGNORED_ALIASES:
+                continue
+            r: str | None = None
+            if "." in aa.var_name:
+                if state.resolve_any_ref is not None:
+                    owner_q = resolve_attr_chain_type(
+                        fn.qualified_name,
+                        aa.var_name,
+                        var_to_type=state.var_to_type,
+                        holder_by_qname=state.holder_by_qname,
+                        resolve_ref=state.resolve_any_ref,
+                        var_to_shell=state.var_to_shell,
+                    )
+                    if owner_q is not None and owner_q in state.by_qname:
+                        r = state.uf.find(owner_q)
+            else:
+                r = state.var_to_root.get((fn.qualified_name, aa.var_name))
+            if r is None:
+                continue
+            fn_roots.add(r)
+            if aa.mode == "read" and not any(
+                fn.qualified_name.startswith(f"{sh.identifier}.") for sh in state.groups[r]
+            ):
+                state.consumers[r].add(fn.qualified_name)
+            if (
+                mod.module_id not in state.shell_mods_map[r]
+                and r not in direct_fn_roots
+                and r not in attr_edge_roots
+            ):
+                attr_edge_roots.add(r)
+                state.boundary_edges[r] += 1
 
         for ka in fn.key_accesses:
             if (r := state.var_to_root.get((fn.qualified_name, ka.var_name))) is not None:

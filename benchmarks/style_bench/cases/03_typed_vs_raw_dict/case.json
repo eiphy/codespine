@@ -1,0 +1,7 @@
+{
+  "case_id": "03_typed_vs_raw_dict",
+  "title": "Unify Compute Quota Exposure Across Batch and Streaming Queries",
+  "domain": "Multi-Tenant Cloud Metering (quotactl)",
+  "target_trap": "parallel_shadow",
+  "description": "Add real-time compute quota exposure calculation across ledger, reporting, and burst-alerting components without creating untyped dict parallel shadows."
+}

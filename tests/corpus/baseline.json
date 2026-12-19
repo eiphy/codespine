@@ -2,6 +2,122 @@
   "cases": [
     {
       "allow_parse_errors": false,
+      "bound_outcomes": [
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_hotspots <= 0",
+          "status": "active",
+          "target": "max_hotspots"
+        },
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_zombies <= 0",
+          "status": "active",
+          "target": "max_zombies"
+        }
+      ],
+      "case_id": "attr_chain_and_private_member",
+      "category": "rule_pair",
+      "concept_count": 3,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "PoolConfig",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "PoolConfig is consumed through 3-hop ctx.db.pool.timeout_sec and self._cfg.pool.max_conn chains.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "DbConfig",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "DbConfig is consumed through inherited private self._cfg.host and ctx.db.pool chains.",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "AppContext",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "AppContext flows across readers and entrypoint main().",
+          "status": "active",
+          "target": "ZOMBIE_MODEL"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "QueryService",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Private _cfg stays out of public fields and QueryService remains excluded as behavior.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 3,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": [
+        {
+          "actual": "normal",
+          "assertion_kind": "zone",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "PoolConfig",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Clean data model reached cleanly via multi-hop chains with zero friction.",
+          "status": "active",
+          "target": "normal"
+        },
+        {
+          "actual": "normal",
+          "assertion_kind": "zone",
+          "case_id": "attr_chain_and_private_member",
+          "concept": "DbConfig",
+          "expect": "zone",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Clean data model reached cleanly via inherited private member relay with zero friction.",
+          "status": "active",
+          "target": "normal"
+        }
+      ]
+    },
+    {
+      "allow_parse_errors": false,
       "bound_outcomes": [],
       "case_id": "flat_package_config_sprawl",
       "category": "rule_pair",
@@ -88,27 +204,27 @@
       "allow_parse_errors": false,
       "bound_outcomes": [],
       "case_id": "gap_pydantic_field_alias",
-      "category": "known_gap",
-      "concept_count": 2,
+      "category": "rule_pair",
+      "concept_count": 1,
       "parse_error_count": 0,
       "tag_outcomes": [
         {
-          "actual": "absent",
+          "actual": "present",
           "assertion_kind": "tag",
           "case_id": "gap_pydantic_field_alias",
           "concept": "CustomerPayload",
           "expect": "present",
           "match_by": "shell_name",
-          "passed": false,
-          "rationale": "Wire dict uses camelCase aliases (firstName, lastName, emailAddress, accountTier) not yet extracted from Field(alias=...).",
-          "status": "known_gap",
+          "passed": true,
+          "rationale": "Wire dict uses camelCase aliases (firstName, lastName, emailAddress, accountTier) extracted from Field(alias=...) and serialization_alias, merging with CustomerPayload as PARALLEL_SHADOWS.",
+          "status": "active",
           "target": "PARALLEL_SHADOWS"
         }
       ],
       "zone_counts": {
         "healthy_spine": 0,
-        "local_friction": 0,
-        "normal": 2,
+        "local_friction": 1,
+        "normal": 0,
         "refactor_hotspot": 0,
         "zombie": 0
       },
@@ -148,32 +264,32 @@
       "allow_parse_errors": false,
       "bound_outcomes": [],
       "case_id": "gap_sqlalchemy_sqlmodel_orm",
-      "category": "known_gap",
+      "category": "rule_pair",
       "concept_count": 2,
       "parse_error_count": 0,
       "tag_outcomes": [
         {
-          "actual": "concept_missing",
+          "actual": "present",
           "assertion_kind": "tag",
           "case_id": "gap_sqlalchemy_sqlmodel_orm",
           "concept": "AccountRow",
           "expect": "present",
           "match_by": "shell_name",
-          "passed": false,
-          "rationale": "DeclarativeBase is missing from _DATA_MODEL_BASES, so AccountRow with a helper method drops to behavior.",
-          "status": "known_gap",
+          "passed": true,
+          "rationale": "DeclarativeBase is recognized as an explicit data model marker, so AccountRow stays role=data despite its helper method and matches its parallel DTO.",
+          "status": "active",
           "target": "PARALLEL_SHADOWS"
         },
         {
-          "actual": "concept_missing",
+          "actual": "present",
           "assertion_kind": "tag",
           "case_id": "gap_sqlalchemy_sqlmodel_orm",
           "concept": "SubscriptionRow",
           "expect": "present",
           "match_by": "shell_name",
-          "passed": false,
-          "rationale": "SQLModel is missing from _DATA_MODEL_BASES, so SubscriptionRow with a helper method drops to behavior.",
-          "status": "known_gap",
+          "passed": true,
+          "rationale": "SQLModel is recognized as an explicit data model marker, so SubscriptionRow stays role=data despite its helper method and matches its parallel DTO.",
+          "status": "active",
           "target": "PARALLEL_SHADOWS"
         }
       ],
@@ -1226,13 +1342,13 @@
     {
       "f1_active": 1.0,
       "fn_active": 0,
-      "fn_known_gap": 3,
+      "fn_known_gap": 0,
       "fp": 0,
       "precision": 1.0,
       "recall_active": 1.0,
-      "recall_total": 0.625,
+      "recall_total": 1.0,
       "tag": "PARALLEL_SHADOWS",
-      "tp": 5
+      "tp": 8
     },
     {
       "f1_active": 1.0,
@@ -1368,14 +1484,14 @@
   ],
   "totals": {
     "active_failures": 0,
-    "case_count": 26,
+    "case_count": 27,
     "fn_active": 0,
-    "fn_known_gap": 3,
+    "fn_known_gap": 0,
     "fp": 0,
     "parse_error_count": 0,
     "stale_known_gaps": 0,
     "topology_pair_count": 2,
-    "tp": 19,
+    "tp": 22,
     "unexpected_parse_error_cases": 0
   },
   "zone_metrics": [
@@ -1394,8 +1510,8 @@
       "zone": "local_friction"
     },
     {
-      "active_passed": 1,
-      "active_total": 1,
+      "active_passed": 3,
+      "active_total": 3,
       "gap_passed": 0,
       "gap_total": 0,
       "zone": "normal"

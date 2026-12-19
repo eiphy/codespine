@@ -1,6 +1,6 @@
 [project]
 name = "codespine-core"
-version = "0.1.1"
+version = "0.1.2"
 description = "Extract core Data Spines, measure representation quality, prevent AI coding agent drift, and benchmark agent code quality via zero-dependency static AST."
 readme = "README.md"
 license = "MIT"
@@ -50,7 +50,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-name = "codespine"
-source-exclude = ["docs/assets/**"]
+source-exclude = ["docs/assets/**", "benchmarks/**"]
 
 [tool.ruff]
 line-length = 100
@@ -58,6 +58,7 @@ target-version = "py312"
 extend-exclude = [
     "tests/corpus/cases",
     "tests/corpus/topology_pairs",
+    "benchmarks/style_bench/cases",
 ]
 
 [tool.ruff.lint]
@@ -79,4 +80,5 @@ norecursedirs = [
     "{arch}",
     "tests/corpus/cases",
     "tests/corpus/topology_pairs",
+    "benchmarks/style_bench/cases",
 ]

@@ -1,0 +1,10 @@
+preset = "default"
+
+components = [
+  "taskflow.contracts.*",
+  "taskflow.queue.*",
+  "taskflow.runner.*",
+  "taskflow.watcher.*",
+  "taskflow.audit.*",
+  "taskflow.cli.*",
+]

@@ -6,6 +6,7 @@ import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
+from codespine.analysis._aliases import build_alias_to_field, canonicalize_keys
 from codespine.analysis._config_apply import expand_and_apply_config
 from codespine.analysis._models import (
     CARRIER_MIN_KEYS,
@@ -65,10 +66,14 @@ def _shannon_entropy(counts: dict[str, int]) -> float:
 
 
 def _compute_field_diff(cluster: ConceptCluster) -> FieldDiff:
+    alias_to_field = build_alias_to_field(cluster.shells)
     field_sets: dict[str, set[str]] = {}
     for sh in cluster.shells:
         if sh.shell_kind in {"typed", "carrier"} and sh.fields:
-            field_sets[sh.identifier] = set(sh.fields)
+            raw_fields = set(sh.fields)
+            field_sets[sh.identifier] = (
+                canonicalize_keys(raw_fields, alias_to_field) if alias_to_field else raw_fields
+            )
     if not field_sets:
         for mod_id, keys in cluster.key_sets_by_module.items():
             if keys:

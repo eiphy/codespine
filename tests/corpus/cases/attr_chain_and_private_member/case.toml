@@ -1,0 +1,56 @@
+id = "attr_chain_and_private_member"
+title = "Pure attribute chain relay and private instance member type retention"
+category = "rule_pair"
+description = "Exercises multi-hop pure variable attribute chains, chained assignment propagation, and cross-file inheritance of private self._cfg type refs without leaking private members into public fields."
+inspired_by = "Multi-hop config/service attribute access and private instance state"
+min_modules = 1
+
+[summary_bounds]
+max_hotspots = 0
+max_zombies = 0
+
+[[tag_assertions]]
+concept = "PoolConfig"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "PoolConfig is consumed through 3-hop ctx.db.pool.timeout_sec and self._cfg.pool.max_conn chains."
+
+[[tag_assertions]]
+concept = "DbConfig"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "DbConfig is consumed through inherited private self._cfg.host and ctx.db.pool chains."
+
+[[tag_assertions]]
+concept = "AppContext"
+match_by = "shell_name"
+tag = "ZOMBIE_MODEL"
+expect = "absent"
+status = "active"
+rationale = "AppContext flows across readers and entrypoint main()."
+
+[[tag_assertions]]
+concept = "QueryService"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "Private _cfg stays out of public fields and QueryService remains excluded as behavior."
+
+[[zone_assertions]]
+concept = "PoolConfig"
+match_by = "shell_name"
+expected_zone = "normal"
+status = "active"
+rationale = "Clean data model reached cleanly via multi-hop chains with zero friction."
+
+[[zone_assertions]]
+concept = "DbConfig"
+match_by = "shell_name"
+expected_zone = "normal"
+status = "active"
+rationale = "Clean data model reached cleanly via inherited private member relay with zero friction."

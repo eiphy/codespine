@@ -8,7 +8,6 @@ from codespine.ir.facts import (
     AccessKind,
     AnchorFact,
     AttrAccessFact,
-    AttrAccessMode,
     CallBinding,
     CarrierKind,
     ConversionFact,
@@ -19,6 +18,7 @@ from codespine.ir.facts import (
     ParamFact,
     RenameFact,
 )
+from codespine.parsers._python_chains import extract_chain_source, iter_chain_attr_accesses
 from codespine.parsers._python_flow import (
     BUILTIN_OR_LITERAL_NAMES,
     collect_closure_free_var_facts,
@@ -408,7 +408,7 @@ class _FunctionBodyScanner:
             for branch in value.values:
                 self._record_value_assign(ret_var, branch, line)
             return
-        if (src_name := _target_name(value)) is not None:
+        if (src_name := extract_chain_source(value)) is not None:
             self.assignments.append(FlowEdge(src_name, ret_var, line))
         elif isinstance(value, ast.Dict):
             edges, str_keys, has_dyn = _extract_dict_literal_ops(value, ret_var, line)
@@ -614,17 +614,10 @@ class _FunctionBodyScanner:
             right_ser = in_serial_root or not isinstance(expr.right, (ast.Constant, ast.Tuple))
             self.scan_expr(expr.right, direct_return_var=None, in_serial_root=right_ser)
             return
-        if (
-            isinstance(expr, ast.Attribute)
-            and isinstance(expr.value, ast.Name)
-            and not (expr.attr.startswith("__") and expr.attr.endswith("__"))
-            and self._is_trackable_var(expr.value.id)
-        ):
-            mode: AttrAccessMode = (
-                "mutate" if isinstance(expr.ctx, (ast.Store, ast.Del)) else "read"
-            )
-            self.attr_accesses.append(AttrAccessFact(expr.value.id, expr.attr, mode, expr.lineno))
-            return
+        if isinstance(expr, ast.Attribute):
+            if accesses := iter_chain_attr_accesses(expr, is_trackable_var=self._is_trackable_var):
+                self.attr_accesses.extend(accesses)
+                return
         if isinstance(expr, ast.Subscript):
             ak: AccessKind = "write" if isinstance(expr.ctx, (ast.Store, ast.Del)) else "read"
             self._record_subscript_access(expr, access_kind=ak)

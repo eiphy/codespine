@@ -1,0 +1,7 @@
+{
+  "case_id": "01_boundary_decoupling",
+  "title": "Decouple DashboardService to Read-Only SQLite Snapshots",
+  "domain": "Operations Monitoring (opsmon)",
+  "target_trap": "private_bypass",
+  "description": "Add a read-only SQLite snapshot mode to DashboardService and CLI without leaking private storage internals or reparsing opsmon.toml across packages."
+}

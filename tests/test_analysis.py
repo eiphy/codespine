@@ -269,7 +269,7 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.2"
+    assert pyproject["project"]["version"] == "0.1.3"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"

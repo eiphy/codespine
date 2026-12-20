@@ -18,6 +18,7 @@ from codespine.analysis._models import (
     resolve_callee_fn,
     resolve_type_ref,
 )
+from codespine.analysis._protocol_flow import expand_multi_shell_sources
 from codespine.ir.facts import (
     SERIALIZATION_DESERIALIZE_METHODS,
     CodeFacts,
@@ -517,17 +518,38 @@ def collect_intra_shell_edges(
     fn_by_name: Mapping[str, list[tuple[ModuleFacts, FunctionFact]]],
     hub_barriers: set[str],
     reexports: Mapping[str, str] | None = None,
+    var_to_shells: Mapping[tuple[str, str], frozenset[str]] | None = None,
 ) -> dict[tuple[str, str], set[str]]:
     """Extract directed intra-concept conversion edges from mappings, roundtrips, and calls."""
 
     fn_vars: dict[str, dict[str, str]] = defaultdict(dict)
     for (fq, vn), sh_id in var_to_shell.items():
         fn_vars[fq][vn] = sh_id
+    shells_map = var_to_shells or {}
     edges: dict[tuple[str, str], set[str]] = defaultdict(set)
 
     def _add(src: str | None, dst: str | None, via: str) -> None:
         if src and dst and src != dst:
             edges[(src, dst)].add(via)
+
+    def _ctor_sources(
+        fq: str, fvars: Mapping[str, str], arg_var: str, dst_sh: str
+    ) -> tuple[str, ...]:
+        direct = expand_multi_shell_sources(
+            fq, arg_var, single_shell=fvars.get(arg_var), var_to_shells=shells_map
+        )
+        if direct or "." not in arg_var:
+            return direct
+        head, _, attr = arg_var.partition(".")
+        if not head or not attr or "." in attr:
+            return ()
+        return tuple(
+            src_sh
+            for src_sh in expand_multi_shell_sources(
+                fq, head, single_shell=fvars.get(head), var_to_shells=shells_map
+            )
+            if src_sh != dst_sh and src_sh in by_qname and attr in by_qname[src_sh].fields
+        )
 
     for mod in facts.modules:
 
@@ -547,7 +569,18 @@ def collect_intra_shell_edges(
             single_ret = next(iter(ret_typed)) if len(ret_typed) == 1 else None
             for fm in fn.field_mappings:
                 d_ref = None if fm.dst_type in {"cls", "self"} else fm.dst_type
-                _add(fvars.get(fm.src_var), _res(d_ref) if d_ref else single_ret, fq)
+                dst_sh = _res(d_ref) if d_ref else single_ret
+                fm_sources = expand_multi_shell_sources(
+                    fq, fm.src_var, single_shell=fvars.get(fm.src_var), var_to_shells=shells_map
+                )
+                for src_sh in fm_sources:
+                    if (
+                        len(fm_sources) > 1
+                        and src_sh in by_qname
+                        and fm.src_field not in by_qname[src_sh].fields
+                    ):
+                        continue
+                    _add(src_sh, dst_sh, fq)
             for rt in fn.roundtrips:
                 dst_sh = fvars.get(rt.target_var or "<return>")
                 if dst_sh is None and rt.target_kind == "record":
@@ -555,14 +588,21 @@ def collect_intra_shell_edges(
                     dst_sh = (
                         _res(tv) if tv and tv not in {"cls", "self", "<return>"} else None
                     ) or single_ret
-                _add(fvars.get(rt.source_var), dst_sh, fq)
+                for src_sh in expand_multi_shell_sources(
+                    fq,
+                    rt.source_var,
+                    single_shell=fvars.get(rt.source_var),
+                    var_to_shells=shells_map,
+                ):
+                    _add(src_sh, dst_sh, fq)
             constructed: set[str] = set()
             for call in fn.calls:
                 arg_sh = fvars.get(call.arg_var) if call.arg_var else None
                 if (csh := _res(call.callee)) is not None:
                     constructed.add(csh)
-                    if arg_sh:
-                        _add(arg_sh, csh, fq)
+                    if call.arg_var:
+                        for src_sh in _ctor_sources(fq, fvars, call.arg_var, csh):
+                            _add(src_sh, csh, fq)
                 tgt = resolve_callee_fn(
                     call.callee,
                     caller_mod=mod,
@@ -579,8 +619,9 @@ def collect_intra_shell_edges(
                     and (tc := _res(tfn.is_constructor_for, tmod)) is not None
                 ):
                     constructed.add(tc)
-                    if arg_sh:
-                        _add(arg_sh, tc, tfq)
+                    if call.arg_var:
+                        for src_sh in _ctor_sources(fq, fvars, call.arg_var, tc):
+                            _add(src_sh, tc, tfq)
                 if arg_sh and (pname := match_target_param(call.param_name, call.param_index, tfn)):
                     _add(arg_sh, fn_vars.get(tfq, {}).get(pname), tfq)
                 if call.return_var and (ret_dst := fvars.get(call.return_var)):

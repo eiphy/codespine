@@ -147,6 +147,7 @@ def build_conversion_graph(
                     if _is_public_data(pq, by_qname) and pq is not None:
                         param_qnames.add(pq)
                         local_var_qnames[p.name].add(pq)
+            has_dst_only_param = any(qs == {dst_q} for qs in local_var_qnames.values())
 
             body_qnames: set[str] = set()
             for edge in fn.assignments:
@@ -215,10 +216,7 @@ def build_conversion_graph(
 
             dst_mod_id = by_qname[dst_q].module_id
             is_lookup = (
-                dst_q in param_qnames
-                and cq != dst_q
-                and fn.is_constructor_for != dst_q
-                and not is_exp
+                has_dst_only_param and cq != dst_q and fn.is_constructor_for != dst_q and not is_exp
             )
             if not is_lookup:
                 for pq in param_qnames:
@@ -748,6 +746,7 @@ def attach_shell_flows(
     *,
     graph: ConversionGraph,
     raw_edges: Mapping[tuple[str, str], set[str]],
+    protocol_edges: Mapping[tuple[str, str], set[str]] | None = None,
 ) -> tuple[ConceptCluster, ...]:
     """Merge ConversionGraph & intra-concept conversion edges into ShellFlow and pattern."""
 
@@ -757,7 +756,12 @@ def attach_shell_flows(
     if not shell_to_cid:
         return tuple(clusters)
     edges_by_cid: dict[str, dict[tuple[str, str], set[str]]] = defaultdict(lambda: defaultdict(set))
-    for edge_map in (graph.flow_fns, raw_edges):
+    edge_maps = (
+        (graph.flow_fns, raw_edges, protocol_edges)
+        if protocol_edges
+        else (graph.flow_fns, raw_edges)
+    )
+    for edge_map in edge_maps:
         for (src, dst), fns in edge_map.items():
             if src != dst and (cid := shell_to_cid.get(src)) is not None:
                 if cid == shell_to_cid.get(dst):

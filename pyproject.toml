@@ -1,6 +1,6 @@
 [project]
 name = "codespine-core"
-version = "0.1.2"
+version = "0.1.3"
 description = "Extract core Data Spines, measure representation quality, prevent AI coding agent drift, and benchmark agent code quality via zero-dependency static AST."
 readme = "README.md"
 license = "MIT"

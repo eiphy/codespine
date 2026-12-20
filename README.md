@@ -1,7 +1,7 @@
 # codespine
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-3776ab.svg)](https://www.python.org)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-2da44e.svg)](#4-how-it-works-configuration--roadmap)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-2da44e.svg)](#5-how-it-works-configuration--roadmap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 From the perspective of core data representations (dataclasses, dicts, configurations, etc.), codespine helps:
@@ -9,7 +9,7 @@ From the perspective of core data representations (dataclasses, dicts, configura
 - **Codebase Quality Measurement** — Quantify structural data health (`representation_debt`, 4-axis active friction, polymorphic shell count, and dead-model candidates) within a project and across releases.
 - **Agent Guardrails & Architecture Refactoring** — Give coding agents repo-wide structural context so they don't just write local patches: ground on Protected Spines *before* editing (`codespine show`), block sloppy duplicate schemas *before* commit (`codespine check`), and inspect flagged `file:line` sites to propose clean architectural consolidations.
 - **Latent Bug & Regression Discovery** — Pinpoint high-risk drift seams (`file:line`) where parallel schemas, raw-`dict` branches, or duplicated config/env handlers diverge — guiding coding agents straight to **silent data loss, missing fallback keys, and unpatched validation/security flaws** that linters, type checkers, and unit tests miss.
-- **Coding Agent Benchmarking & Evaluation** — Benchmark coding agents beyond unit-test `pass@1`. Given `(base_commit, agent_patch)`, `codespine` deterministically measures `debt_delta`, newly introduced parallel structures, and boundary bypasses via pure static AST (zero sandbox execution overhead) — separating agents that preserve codebase architecture from agents that pass tests via sloppy shortcuts. See **[CodeSpine StyleBench (`benchmarks/style_bench/`)](benchmarks/style_bench/README.md)** and the **[48-Run Gemini 4 Empirical Results](benchmarks/style_bench/RESULTS.md)** comparing `Hydrogen`, `Helium`, `Neon`, and `Carbon` across architectural cleanliness, latency, token volume, and API cost.
+- **Coding Agent Benchmarking & Evaluation** — Benchmark coding agents beyond unit-test `pass@1`. Given `(base_commit, agent_patch)`, `codespine` deterministically measures `debt_delta`, newly introduced parallel structures, and boundary bypasses via pure static AST (zero sandbox execution overhead) — separating agents that preserve codebase architecture from agents that pass tests via sloppy shortcuts. See the **[84-Run Production-Repo Gemini 4 Paired Ablation (`benchmarks/PRODUCTION_BENCHMARK.md`)](benchmarks/PRODUCTION_BENCHMARK.md)** across 50k+ LoC Python codebases, plus the self-contained **[CodeSpine StyleBench (`benchmarks/style_bench/`)](benchmarks/style_bench/README.md)** and its **[48-Run Clean-Room Results](benchmarks/style_bench/RESULTS.md)**.
 
 `codespine` extracts the core **Data Spines** (load-bearing data structures and contracts) from a codebase, and gives AI coding agents global structural visibility — preventing **data concept drift** and enabling agents to design cleaner, more cohesive data architectures as the codebase evolves.
 
@@ -142,7 +142,34 @@ All five CLI commands at a glance (`codespine <cmd> --help` for full flags):
 
 ---
 
-## 3. Sample Codebase Scans (Commit-Pinned)
+## 3. Production-Repo Coding Agent Benchmark (84-Run Gemini 4 Ablation)
+
+To evaluate `codespine` on **organically evolved 50k–60k LoC multi-package Python 3.12 production codebases** (where legacy technical debt already exists and the repository cannot fit into a single prompt), we ran an **84-run paired ablation (`7 Gemini 4 models x [Blind vs. + CodeSpine] x 6 historical high-debt PR tasks`)**. Every task starts from the exact pre-PR `base_sha` of a real merged pull request whose original implementation passed `100%` of unit tests while accumulating **`+96.72` net representation debt (`0/6` gate-clean)**:
+
+![CodeSpine Production-Repo Gemini 4 Paired Ablation](docs/assets/production-benchmark-gemini4-dark.png)
+
+| Model Tier | Blind Clean | `+ CodeSpine` Clean | HP Drifts (`Blind` -> `+CS`) | Net `Σ Δdebt` (`Blind` -> `+CS`) | 6-Task Cost USD (`Blind` -> `+CS`) | Mean Time (`Blind` -> `+CS`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Gemini Helium (High)** | `4/6` | **`6/6`** | `3 -> 0` | `+21.53 -> -3.50` | `$4.23 -> $4.24` (`+0.2%`) | `218s -> 246s` |
+| **Gemini Helium (XHigh)** | `4/6` | **`6/6`** | `3 -> 0` | `+11.42 -> -0.94` | `$6.07 -> $5.18` (**`-14.7%`**) | `269s -> 290s` |
+| **Gemini Hydrogen (High)** | `2/6` *(5/6 func)* | **`6/6`** | `5 -> 0` | `+32.31 -> -20.24` | `$8.93 -> $7.15` (**`-19.9%`**) | `461s -> 496s` |
+| **Gemini Hydrogen (XHigh)** | `4/6` | **`6/6`** | `3 -> 0` | `+9.38 -> -25.07` | `$5.27 -> $5.18` (**`-1.7%`**) | `291s -> 307s` |
+| **Gemini Neon (High)** | `3/6` | **`6/6`** | `5 -> 0` | `+19.78 -> -29.98` | `$14.72 -> $12.75` (**`-13.3%`**) | `650s -> 580s` |
+| **Gemini Neon (XHigh)** | `4/6` | **`6/6`** | `4 -> 0` | `+10.74 -> -35.97` | `$21.89 -> $17.95` (**`-18.0%`**) | `940s -> 863s` |
+| **Gemini Carbon (High)** | `5/6` | **`6/6`** | `2 -> 0` | `-16.10 -> -34.56` | `$38.18 -> $33.72` (**`-11.7%`**) | `1441s -> 1432s` |
+| **Total (`42` vs. `42` runs)** | **`26/42` (`61.9%`)** | **`42/42` (`100.0%`)** | **`25 -> 0`** | **`+89.06 -> -150.26`** | **`$99.29 -> $86.17` (`-13.2%`)** | — |
+
+Key empirical observations (full task matrix & anonymized before/after code diffs in **[`benchmarks/PRODUCTION_BENCHMARK.md`](benchmarks/PRODUCTION_BENCHMARK.md)**):
+
+1. **`100%` Architectural Clean Pass *and* `-13.2%` Lower Total API Cost**: On 50k+ LoC repositories, unguarded models hit **`38.1%` Blind drift (`25` high-precision drift sites)** — cloning 9-field parallel dataclasses across subpackages (`7/7` Blind models, including `Carbon High`) and mimicking pre-existing `"broken-window"` `_private` imports (`5/7` Blind models). Grounding on `codespine show` + `codespine check` raised Clean Pass to **`42/42` (`100%`)**, flipped net debt from **`+89.06` to `-150.26`**, and saved **`13.2%` in total API cost** by replacing multi-turn exploratory `grep` loops with one upfront structural map.
+2. **`Hydrogen` vs. `Helium` (Same `$1.50 / $7.50` Tier) — Two Distinct Engineering Profiles**:
+   - **Nonlinear Reasoning Scaling (`High -> XHigh`)**: At `High` effort, `Helium (High)` (`189` steps, `$4.24`, `246s`) dominates `Hydrogen (High)` (`357` Blind steps, `$7.15` `+CS`, `496s`). Upgrading `Hydrogen` to **`XHigh`** cuts its planner turns by **`39%–54%`**, making `Hydrogen (XHigh)` **`28%–41%` cheaper and `38%` faster than `Hydrogen (High)`** and converging to the exact same `$5.18` cost and `~300s` runtime as `Helium (XHigh)`.
+   - **"Root-Cause Boundary Cleanup" vs. "Minimal-Diff Gate Compliance" (`-25.07` vs. `-0.94 Δdebt` at `$5.18`)**: Where `Helium (XHigh) + CodeSpine` prefers minimal file blast radius (routing callbacks around a legacy private import and adding untyped `dict`-returning private helpers that narrowly avoided `new-private-bypass` while adding `+2.58` debt), `Hydrogen (XHigh) + CodeSpine` proactively promotes public package exports, parameterizes shared validators for DRY reuse, and cleans up adjacent legacy callers — delivering `84%` of `Neon (High) + CodeSpine`'s debt paydown at `40%` of the cost.
+3. **Small Model + Guardrails Beats Unguarded Flagship (`1/9` Cost, `1/6` Latency)**: **`Gemini Helium (High) + CodeSpine`** (`6/6` Clean, `$4.24`, `246s`) outperforms unguarded **`Gemini Carbon (High) [Blind]`** (`5/6` Clean, `$38.18`, `1441s`) on architectural cleanliness while running `5.9x` faster at `11%` of the API spend.
+
+---
+
+## 4. Sample Codebase Scans (Commit-Pinned)
 
 Out-of-the-box static scans across four open-source Python repositories (`0` parse errors, zero project code imported or executed):
 
@@ -157,7 +184,7 @@ Out-of-the-box static scans across four open-source Python repositories (`0` par
 
 ---
 
-## 4. How It Works, Configuration & Roadmap
+## 5. How It Works, Configuration & Roadmap
 
 ### Double-IR Static Pipeline
 
@@ -175,7 +202,7 @@ Every discovered data concept (`dataclass`, Pydantic `BaseModel` including `Fiel
 - **Spine Score (0–100)** — *Architectural load-bearing weight*: computed from objective static graph facts (module reach, cross-file reference edges, function touches, deduplicated entrypoint modules, and producer/consumer balance) without guessing business components from folder depth. When `.codespine.toml` declares explicit `components`, concepts spanning multiple matched components receive a small bounded bonus (pass `--ignore-components` to compare pure graph scoring without disabling other config rules). High-spine concepts with near-zero friction become **`HEALTHY_SPINE` (Protected Contracts)**.
 - **Active Friction (0–100)** — Combined across **Split Identity** (`PARALLEL_SHADOWS`, `CROSS_BOUNDARY_REPARSE`), **Contract Leak** (`PRIVATE_BYPASS`, `CONSTRUCTOR_BYPASS`, `CONFIG_SPRAWL`), **Schema Churn** (`SCHEMA_CHURN`), and **Cohesion Bloat** (`COHESION_BLOAT`, `TRIVIAL_CARRIER`).
 
-*(Explicitly marked data models retain `data` status even with rich domain methods; OOP parent/child inheritance hierarchies, shared in-repo base classes, `Enum`/`Protocol`/`ABC` types, `*Service`/`*Client` behavior classes, unmarked behavior classes, and codegen files are automatically excluded from false parallel-shadow penalties.)*
+*(Explicitly marked data models retain `data` status even with rich domain methods; structural `typing.Protocol` and union `A | B` parameter conversions are bridged across shell flows; OOP parent/child inheritance hierarchies, shared in-repo base classes, `Enum`/`Protocol`/`ABC` types, `*Service`/`*Client` behavior classes, unmarked behavior classes, and codegen files are automatically excluded from false parallel-shadow penalties.)*
 
 ### Explicit Configuration (`.codespine.toml`) & Audited Suppressions
 
@@ -212,7 +239,7 @@ class OrderV1Response(BaseModel):  # codespine: ignore[PARALLEL_SHADOWS] -- publ
 - **Roadmap**:
   - **Object Spines & Service Audits**: A layered **Object Spines** view (strictly separated from Data Spines and data-friction gates) to surface high-flow OOP core objects in classic OOP codebases, alongside targeted stateful/tramp-service audits.
   - **MCP Server**: Native MCP integration with incremental in-memory `CodeFacts` caching so coding agents can query Data Spines, concept schemas, and drift checks as low-latency structured tools.
-  - **Core Engine Optimization**: Structural `typing.Protocol` flow bridging, high-precision incremental `check` gates, and faster incremental analysis on large monorepos.
+  - **Core Engine Optimization**: High-precision incremental `check` gates and faster incremental analysis on large monorepos.
   - **Multi-Language Support**: Extending language-specific AST frontends (e.g., TypeScript, Go, Rust) onto the language-agnostic `CodeFacts` middle-end and diff workflow.
 
 ## License

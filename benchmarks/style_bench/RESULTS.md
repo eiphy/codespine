@@ -120,7 +120,14 @@ hidden functional tests.
      `NodeHealthRow` DTO pair from `unidirectional` (`12.0` friction) to `disconnected` (`24.0`
      friction, crossing the `20.0` `REFACTOR_HOTSPOT` threshold). By contrast, models using
      `if TYPE_CHECKING: from opsmon.collector import ProbeSample` preserved both zero runtime
-     coupling *and* the nominal AST conversion edge (`12.0` friction, `6/6` Gate Pass).
+     coupling *and* the nominal AST conversion edge (`12.0` friction, `6/6` Gate Pass). *(Update in
+     `codespine v0.1.3`: structural `typing.Protocol` and union `A | B` parameter flow bridging are
+     now built directly into the static middle-end, resolving this false `disconnected` penalty.)*
+
+> **Looking for 50k+ LoC production-repository results?** See
+> **[`benchmarks/PRODUCTION_BENCHMARK.md`](../PRODUCTION_BENCHMARK.md)** for the full **84-run
+> paired ablation (`Blind` vs. `+ CodeSpine`)** across two 50k–60k LoC multi-package Python 3.12
+> production codebases.
 
 4. **Speed-Cost Frontier & The Economic Effect of `+ CodeSpine` Guardrails**:
    - Escalating from `Helium (High)` (`66.7s`, `$1.215`) to `Neon (High)` (`178.8s`, `$3.342`),

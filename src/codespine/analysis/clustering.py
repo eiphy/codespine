@@ -50,6 +50,7 @@ from codespine.analysis._models import (
     resolve_callee_fn,
     resolve_type_ref,
 )
+from codespine.analysis._protocol_flow import collect_protocol_bridge_edges
 from codespine.analysis._signals import (
     _ClusterState,
     _collect_function_signals,
@@ -97,12 +98,14 @@ def _propagate_typed_bindings(
 ) -> tuple[
     dict[tuple[str, str], str],
     dict[tuple[str, str], str],
+    dict[tuple[str, str], frozenset[str]],
     dict[tuple[str, str], str],
     dict[str, tuple[ModuleFacts, TypeFact]],
     Callable[[str, ModuleFacts], str | None],
 ]:
     var_to_root: dict[tuple[str, str], str] = {}
     var_to_shell: dict[tuple[str, str], str] = {}
+    var_to_shells: dict[tuple[str, str], frozenset[str]] = {}
     var_to_type: dict[tuple[str, str], str] = {}
 
     holder_by_qname = build_holder_by_qname(facts)
@@ -149,6 +152,9 @@ def _propagate_typed_bindings(
         shells = [s for s in hits if s in by_qname]
         roots = [uf.find(s) for s in shells]
         if len(shells) == len(hits):
+            if len(set(shells)) >= 1 and (overwrite or k not in var_to_shells):
+                var_to_shells[k] = frozenset(shells)
+                did = True
             if len(set(roots)) == 1 and (overwrite or k not in var_to_root):
                 var_to_root[k] = roots[0]
                 did = True
@@ -240,11 +246,14 @@ def _propagate_typed_bindings(
                     if src_key in var_to_shell and tgt_key not in var_to_shell:
                         var_to_shell[tgt_key] = var_to_shell[src_key]
                         changed = True
+                    if src_key in var_to_shells and tgt_key not in var_to_shells:
+                        var_to_shells[tgt_key] = var_to_shells[src_key]
+                        changed = True
                 for call in fn.calls:
                     if not call.arg_var:
                         continue
                     arg_key = (fn.qualified_name, call.arg_var)
-                    if arg_key not in var_to_root and arg_key not in var_to_type:
+                    if not any(arg_key in m for m in (var_to_root, var_to_type, var_to_shells)):
                         continue
                     target = resolve_callee_fn(
                         call.callee,
@@ -267,9 +276,12 @@ def _propagate_typed_bindings(
                         if arg_key in var_to_shell and tgt_key not in var_to_shell:
                             var_to_shell[tgt_key] = var_to_shell[arg_key]
                             changed = True
+                        if arg_key in var_to_shells and tgt_key not in var_to_shells:
+                            var_to_shells[tgt_key] = var_to_shells[arg_key]
+                            changed = True
         if not changed:
             break
-    return var_to_root, var_to_shell, var_to_type, holder_by_qname, _to_all
+    return var_to_root, var_to_shell, var_to_shells, var_to_type, holder_by_qname, _to_all
 
 
 def _assemble_typed_cluster(
@@ -608,18 +620,23 @@ def cluster_concepts(
     uf, parallel_roots, generic_fields, unmerged_parallel_peers = merge_typed_concepts(
         by_qname, graph, lineage.ancestors_by_qname
     )
-    var_to_root, var_to_typed_shell, var_to_type, holder_by_qname, resolve_any_ref = (
-        _propagate_typed_bindings(
-            facts,
-            uf,
-            by_qname,
-            by_name,
-            fn_by_qname,
-            fn_by_name,
-            hub_barriers,
-            reexports=reexports,
-            ancestors_by_qname=lineage.ancestors_by_qname,
-        )
+    (
+        var_to_root,
+        var_to_typed_shell,
+        var_to_shells,
+        var_to_type,
+        holder_by_qname,
+        resolve_any_ref,
+    ) = _propagate_typed_bindings(
+        facts,
+        uf,
+        by_qname,
+        by_name,
+        fn_by_qname,
+        fn_by_name,
+        hub_barriers,
+        reexports=reexports,
+        ancestors_by_qname=lineage.ancestors_by_qname,
     )
     carrier_groups = extract_boundary_carrier_groups(
         facts,
@@ -745,14 +762,26 @@ def cluster_concepts(
         by_qname=by_qname,
         by_name=by_name,
         var_to_shell=var_to_shell,
+        var_to_shells=var_to_shells,
         fn_by_qname=fn_by_qname,
         fn_by_name=fn_by_name,
         hub_barriers=hub_barriers,
         reexports=reexports,
     )
+    all_raw_clusters = [*typed_with_relations, *weak_with_reach]
+    protocol_edges = collect_protocol_bridge_edges(
+        facts,
+        all_raw_clusters,
+        by_qname=by_qname,
+        by_name=by_name,
+        var_to_type=var_to_type,
+        holder_by_qname=holder_by_qname,
+        reexports=reexports,
+    )
     all_clusters = attach_shell_flows(
-        [*typed_with_relations, *weak_with_reach],
+        all_raw_clusters,
         graph=graph,
         raw_edges=raw_shell_edges,
+        protocol_edges=protocol_edges,
     )
     return tuple(sorted(all_clusters, key=lambda c: c.concept_id))

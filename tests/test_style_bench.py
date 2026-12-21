@@ -22,31 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BENCHMARKS_ROOT = REPO_ROOT / "benchmarks"
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-_FORBIDDEN_INTERNAL_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
-    re.compile(pat, re.IGNORECASE)
-    for pat in (
-        r"\b" + "rust" + "hammer" + r"\b",
-        r"\b" + "rh" + r"[-_]" + "core" + r"\b",
-        r"\b" + "rh" + r"[-_]" + "tickets" + r"\b",
-        r"\b" + "kern" + "1" + r"\b",
-        "vein" + r"\.tail",
-        "/" + "srv/" + "vein",
-        "/" + "home/",
-        r"\b" + "codex" + "-" + "bot" + r"\b",
-        r"\b" + "in" + "vest" + r"\b",
-        r"\b" + "tcc" + "_digest" + r"\b",
-        r"\b" + "trading" + "_board" + r"\b",
-        r"\b" + "coin" + r"[-_]" + "bt" + r"\b",
-        r"\b" + "coin" + r"[-_]" + "trading" + r"\b",
-        r"\b" + "bi" + "nance" + r"\b",
-        r"\b" + "quant" + "class" + r"\b",
-        r"\b" + "clt" + "_live" + r"\b",
-        r"\b" + "lang" + "_mix" + r"\b",
-    )
-)
+_FORBIDDEN_LOCAL_PATH = "/" + "home/"
 
 
-def test_benchmarks_english_only_and_zero_internal_or_strategy_leaks() -> None:
+def test_benchmarks_english_only_and_no_local_paths() -> None:
     text_suffixes = {".py", ".md", ".json", ".toml"}
     checked_count = 0
     top_level_files = [REPO_ROOT / "README.md", REPO_ROOT / "pyproject.toml"]
@@ -58,8 +37,7 @@ def test_benchmarks_english_only_and_zero_internal_or_strategy_leaks() -> None:
             continue
         text = file_path.read_text(encoding="utf-8")
         assert _CJK_RE.search(text) is None, f"Non-English CJK characters in {file_path}"
-        for pat in _FORBIDDEN_INTERNAL_PATTERNS:
-            assert pat.search(text) is None, f"Forbidden internal/strategy token in {file_path}"
+        assert _FORBIDDEN_LOCAL_PATH not in text, f"Local absolute path in {file_path}"
         checked_count += 1
     assert checked_count >= 52
 

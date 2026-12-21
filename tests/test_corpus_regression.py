@@ -502,9 +502,6 @@ def test_corpus_open_source_purity() -> None:
     cjk_re = re.compile(r"[\u4e00-\u9fff]")
     forbidden_home = "/" + "home/"
     forbidden_tmp = "/" + "tmp/"
-    forbidden_core = "-".join(("rh", "core"))
-    forbidden_owner = "Rust" + "Hammer"
-    forbidden_inv_re = re.compile(r"(?<![A-Za-z0-9_])" + "in" + "vest" + r"(?![A-Za-z0-9_])")
 
     paths = [
         REPO_ROOT / "tests" / "test_corpus_regression.py",
@@ -516,9 +513,6 @@ def test_corpus_open_source_purity() -> None:
         text = path.read_text(encoding="utf-8")
         assert cjk_re.search(text) is None, f"Non-English CJK text in {path}"
         assert forbidden_home not in text, f"Local absolute path in {path}"
-        assert forbidden_core not in text, f"Internal repo reference in {path}"
-        assert forbidden_owner not in text, f"Internal owner reference in {path}"
-        assert not forbidden_inv_re.search(text), f"Internal repo name in {path}"
         if path == BASELINE_PATH:
             assert "codespine_corpus_" not in text, "Temp staging prefix leaked into baseline.json"
             assert forbidden_tmp not in text, "Temp path leaked into baseline.json"

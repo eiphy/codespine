@@ -2,7 +2,7 @@
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-3776ab.svg)](https://www.python.org)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-2da44e.svg)](#5-how-it-works-configuration--roadmap)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-red.svg)](LICENSE)
 
 From the perspective of core data representations (dataclasses, dicts, configurations, etc.), codespine helps:
 - **Codebase Comprehension** — Extract core **Data Spines**, launch entrypoints, and config/env ingress from an unfamiliar repository in seconds without executing code (`codespine show` / `codespine analyze --open`).
@@ -244,4 +244,4 @@ class OrderV1Response(BaseModel):  # codespine: ignore[PARALLEL_SHADOWS] -- publ
 
 ## License
 
-[MIT](LICENSE) © 2026 eiphy
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`) © 2026 eiphy

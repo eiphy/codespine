@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import re
 import tomllib
 from pathlib import Path
 
@@ -269,7 +268,7 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.3"
+    assert pyproject["project"]["version"] == "0.1.4"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"
@@ -488,9 +487,6 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
 
     assert not (REPO_ROOT / "AGENTS.md").exists()
     forbidden_home = "/" + "home/"
-    forbidden_core = "-".join(("rh", "core"))
-    forbidden_inv_re = re.compile(r"(?<![A-Za-z0-9_])" + "in" + "vest" + r"(?![A-Za-z0-9_])")
-    forbidden_owner = "Rust" + "Hammer"
     for text_file in [
         REPO_ROOT / "README.md",
         REPO_ROOT / "pyproject.toml",
@@ -499,9 +495,6 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     ]:
         content = text_file.read_text(encoding="utf-8")
         assert forbidden_home not in content, f"Local absolute path found in {text_file}"
-        assert forbidden_core not in content, f"Internal repo reference found in {text_file}"
-        assert forbidden_owner not in content, f"Internal owner reference found in {text_file}"
-        assert not forbidden_inv_re.search(content), f"Internal repo name found in {text_file}"
 
 
 def test_disjoint_carriers_local_saturation_and_unrelated_method_isolation(

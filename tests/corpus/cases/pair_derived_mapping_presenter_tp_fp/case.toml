@@ -1,0 +1,22 @@
+id = "pair_derived_mapping_presenter_tp_fp"
+title = "Derived T->dict presenter merges cleanly vs unreferenced external dict shadow"
+category = "rule_pair"
+description = "A one-way presenter accepting a typed model and returning a dict merges reach without PARALLEL_SHADOWS, whereas an external hand-assembled dict without referencing the model still triggers PARALLEL_SHADOWS."
+inspired_by = "bare dict carrier ontology"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "Invoice"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "absent"
+status = "active"
+rationale = "present_invoice accepts Invoice and derives a dict without reconstructing Invoice."
+
+[[tag_assertions]]
+concept = "Receipt"
+match_by = "shell_name"
+tag = "PARALLEL_SHADOWS"
+expect = "present"
+status = "active"
+rationale = "build_receipt_dict hand-assembles an isomorphic dict without referencing Receipt."

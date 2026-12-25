@@ -137,22 +137,25 @@ def run_a(root: Path) -> dict:
     return load_settings(root / "svc_cfg.yaml")
 """,
         "svc_b/raw.py": """
+import yaml
 from pathlib import Path
 
-def read_b(root: Path) -> str:
-    return (root / "svc_cfg.yaml").read_text()
+def read_b(root: Path) -> dict:
+    return yaml.safe_load((root / "svc_cfg.yaml").read_text())
 """,
         "svc_c/raw.py": """
+import yaml
 from pathlib import Path
 
-def read_c(root: Path) -> str:
-    return (root / "plain_cfg.yaml").read_text()
+def read_c(root: Path) -> dict:
+    return yaml.safe_load((root / "plain_cfg.yaml").read_text())
 """,
         "svc_d/raw.py": """
+import yaml
 from pathlib import Path
 
-def read_d(root: Path) -> str:
-    return (root / "plain_cfg.yaml").read_text()
+def read_d(root: Path) -> dict:
+    return yaml.safe_load((root / "plain_cfg.yaml").read_text())
 """,
     }
     _, report = _analyze(_write_tree(tmp_path / "repo", files))

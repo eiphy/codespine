@@ -338,6 +338,7 @@ class ShowMarkdownRenderer:
         s = report.stats
         zc = report.summary.zone_counts
         debt = report.health.representation_debt if report.health is not None else 0.0
+        debt_per_module = report.health.debt_per_module if report.health is not None else 0.0
         suppressed = report.health.suppressed_count if report.health is not None else 0
         sections: list[str] = [
             "\n".join(
@@ -347,6 +348,7 @@ class ShowMarkdownRenderer:
                     (
                         f"Health: {s.module_count} modules, {s.concept_count} concepts, "
                         f"representation_debt={debt:.2f}, "
+                        f"debt_per_module={debt_per_module:.2f}, "
                         f"hotspots={zc.get('refactor_hotspot', 0)}, "
                         f"healthy_spine={zc.get('healthy_spine', 0)}, "
                         f"local_friction={zc.get('local_friction', 0)}, "

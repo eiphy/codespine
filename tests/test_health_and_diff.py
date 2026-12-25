@@ -6,10 +6,11 @@ import json
 
 import pytest
 
+from codespine.analysis import analyze_facts
 from codespine.compare import GateRuleError, compare_reports
 from codespine.ir.diff import DIFF_SCHEMA_VERSION, DiffReport
-from codespine.ir.facts import CodeFacts, ModuleFacts, TypeFact
-from codespine.ir.health import compute_health_summary
+from codespine.ir.facts import FACTS_SCHEMA_VERSION, CodeFacts, ModuleFacts, TypeFact
+from codespine.ir.health import HealthSummary, compute_health_summary
 from codespine.ir.report import (
     AnalysisReport,
     AppliedSuppression,
@@ -24,7 +25,7 @@ from codespine.ir.report import (
     ScanStats,
     SpineMetrics,
 )
-from codespine.renderers import DiffMarkdownRenderer
+from codespine.renderers import DiffMarkdownRenderer, MarkdownRenderer, ShowMarkdownRenderer
 
 
 def _make_concept(
@@ -104,6 +105,7 @@ def _make_report(concepts: tuple[DataConcept, ...], *, target: str = "/repo_a") 
 def test_health_summary_formula_and_legacy_v4_backwards_compat() -> None:
     empty = compute_health_summary(())
     assert empty.representation_debt == 0.0
+    assert empty.debt_per_module == 0.0
     assert empty.weighted_mean_friction == 0.0
 
     # Active: (spine=80, fric=25 -> debt 20.0), (spine=60, fric=5 -> debt 3.0)
@@ -127,6 +129,7 @@ def test_health_summary_formula_and_legacy_v4_backwards_compat() -> None:
     report = _make_report((c1, c2, z))
     assert report.health is not None
     assert report.health.representation_debt == 23.0
+    assert report.health.debt_per_module == 7.67
     # weighted mean: (80*25 + 60*5) / (80+60) = 2300 / 140 = 16.43
     assert report.health.weighted_mean_friction == 16.43
     assert report.health.hotspot_count == 1
@@ -145,8 +148,22 @@ def test_health_summary_formula_and_legacy_v4_backwards_compat() -> None:
     loaded = AnalysisReport.from_json(json.dumps(legacy_payload))
     assert loaded.health is not None
     assert loaded.health.representation_debt == 23.0
+    assert loaded.health.debt_per_module == 7.67
     assert loaded.health.weighted_mean_friction == 16.43
     assert loaded.health.suppressed_count == 0
+
+    # Simulate legacy v4 JSON whose `health` dict lacks `debt_per_module`.
+    legacy_health_payload = report.to_dict()
+    raw_health = legacy_health_payload["health"]
+    assert isinstance(raw_health, dict)
+    raw_health.pop("debt_per_module", None)
+    loaded_legacy_health = AnalysisReport.from_json(json.dumps(legacy_health_payload))
+    assert loaded_legacy_health.health is not None
+    assert loaded_legacy_health.health.debt_per_module == 0.0
+
+    # Positional HealthSummary instantiation without debt_per_module remains valid.
+    legacy_pos = HealthSummary(10.0, 5.0, 1, 0, 1, 0, 0, 0)
+    assert legacy_pos.debt_per_module == 0.0
 
     # Simulate non-empty legacy v4 CodeFacts JSON without `suppressions` / `suffix_behavior_only`.
     sample_mod = ModuleFacts(
@@ -406,3 +423,49 @@ def test_diff_alerts_all_six_gate_rules_and_token_budget() -> None:
         compare_reports(base_rep, head_rep, fail_on="unknown-rule")
     with pytest.raises(GateRuleError):
         compare_reports(base_rep, head_rep, fail_on="")
+
+
+def test_debt_per_module_propagation_and_markdown_renderers() -> None:
+    c_hot = _make_concept(
+        "typed:A", "A", zone="refactor_hotspot", spine=80.0, friction=25.0, split=25.0
+    )
+    assert compute_health_summary((c_hot,), module_count=0).debt_per_module == 0.0
+    assert compute_health_summary((c_hot,), module_count=4).debt_per_module == 5.0
+
+    # score_concepts propagates stats.module_count into HealthSummary.
+    mod_a = ModuleFacts("pkg.a", "pkg", "/repo/pkg/a.py", "python")
+    mod_b = ModuleFacts("pkg.b", "pkg", "/repo/pkg/b.py", "python")
+    facts = CodeFacts(
+        schema_version=FACTS_SCHEMA_VERSION,
+        languages=("python",),
+        roots=("/repo",),
+        modules=(mod_a, mod_b),
+    )
+    scored_rep = analyze_facts(facts, min_modules=1)
+    assert scored_rep.health is not None
+    assert scored_rep.health.debt_per_module == 0.0
+
+    # compare_reports fallback when report.health is manually cleared still uses stats.module_count.
+    base_rep = _make_report((c_hot,), target="/repo_a")
+    head_rep = AnalysisReport(
+        targets=("/repo_b",),
+        stats=ScanStats(5, 5, 1, 5, 1, 0, 0, 1, 0),
+        concepts=(c_hot,),
+        summary=base_rep.summary,
+    )
+    show_md = ShowMarkdownRenderer().render(head_rep)
+    assert "debt_per_module=4.00" in show_md
+    show_json = json.loads(ShowMarkdownRenderer().render_json(head_rep))
+    assert show_json["health"]["debt_per_module"] == 4.0
+
+    md_overview = MarkdownRenderer().render(head_rep)
+    assert "| Debt per Module | 4.00 |" in md_overview
+
+    object.__setattr__(base_rep, "health", None)
+    object.__setattr__(head_rep, "health", None)
+    diff = compare_reports(base_rep, head_rep)
+    assert diff.health_before.debt_per_module == 6.67
+    assert diff.health_after.debt_per_module == 4.0
+
+    diff_md = DiffMarkdownRenderer().render(diff)
+    assert "debt/mod 6.67 -> 4.00 (-2.67)" in diff_md

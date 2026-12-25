@@ -42,6 +42,7 @@ def _format_overview(report: AnalysisReport) -> str:
         lines.extend(
             [
                 f"| Representation Debt | {health.representation_debt:.2f} |",
+                f"| Debt per Module | {health.debt_per_module:.2f} |",
                 f"| Weighted Mean Friction | {health.weighted_mean_friction:.2f} |",
                 f"| Suppressed Concepts | {health.suppressed_count} |",
             ]

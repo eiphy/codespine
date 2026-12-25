@@ -78,11 +78,12 @@ def cfg_path(root: Path) -> Path:
     return path
 """,
         "reader_d/load.py": """
+import yaml
 from pathlib import Path
 
-def read_real(root: Path) -> str:
+def read_real(root: Path) -> dict:
     path = root / "configs" / "real_cfg.yaml"
-    return path.read_text()
+    return yaml.safe_load(path.read_text())
 """,
         "reader_e/load.py": """
 import yaml
@@ -114,14 +115,15 @@ def test_a1b_module_constant_read_inside_function_counts_as_read(tmp_path: Path)
     sample = tmp_path / "consts.py"
     sample.write_text(
         """
+import yaml
 from pathlib import Path
 
 CONFIG_REL = Path("configs/const_cfg.yaml")
 UNUSED_REL = Path("configs/unused_cfg.yaml")
 
-def load(root: Path) -> str:
+def load(root: Path) -> dict:
     target = root / CONFIG_REL
-    return target.read_text()
+    return yaml.safe_load(target.read_text())
 """,
         encoding="utf-8",
     )
@@ -155,11 +157,12 @@ def run_{name}(root: Path) -> dict:
     assert _concept(report, "svc_cfg.yaml") is None
 
     direct = """
+import yaml
 from pathlib import Path
 
-def read_direct(root: Path) -> str:
+def read_direct(root: Path) -> dict:
     with open(root / "svc_cfg.yaml") as handle:
-        return handle.read()
+        return yaml.safe_load(handle)
 """
     _, report_tp = _analyze(
         tmp_path / "tp", {"common_io/loader.py": loader, **callers, "svc_d/raw.py": direct}
@@ -299,9 +302,9 @@ def consume_table(panel) -> object:
     }
     _, report = _analyze(tmp_path, files)
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    assert len(carriers) == 2
-    for c in carriers:
-        assert "CONFIG_SPRAWL" not in c.pattern_tags
+    assert len(carriers) == 1
+    assert all(sh.detail_kind == "table" for sh in carriers[0].shells)
+    assert "CONFIG_SPRAWL" not in carriers[0].pattern_tags
 
 
 def test_shared_loader_reading_own_constant_anchor_counts_as_one_point(tmp_path: Path) -> None:
@@ -342,10 +345,11 @@ def run_b(root: Path) -> dict:
     assert _concept(report, "configs/shared_loader_cfg.yaml") is None
 
     rogue = """
+import yaml
 from pathlib import Path
 
-def read_rogue(root: Path) -> str:
-    return (root / "configs/shared_loader_cfg.yaml").read_text()
+def read_rogue(root: Path) -> dict:
+    return yaml.safe_load((root / "configs/shared_loader_cfg.yaml").read_text())
 """
     _, report_tp = _analyze(
         tmp_path / "tp",
@@ -358,3 +362,209 @@ def read_rogue(root: Path) -> str:
     )
     tp_concept = _concept(report_tp, "configs/shared_loader_cfg.yaml")
     assert tp_concept is not None and "CROSS_BOUNDARY_REPARSE" in tp_concept.pattern_tags
+
+
+def test_single_non_config_module_crystallized_env_reads_no_sprawl(tmp_path: Path) -> None:
+    files = {
+        "runtime_env.py": """
+import os
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class RuntimeProfile:
+    host: str
+    port: int
+    region: str
+
+def load_runtime_profile() -> RuntimeProfile:
+    return RuntimeProfile(
+        host=os.getenv("APP_HOST", "localhost"),
+        port=int(os.getenv("APP_PORT", "8080")),
+        region=os.getenv("APP_REGION", "us-east"),
+    )
+""",
+        "svc_worker.py": """
+from runtime_env import RuntimeProfile
+
+def describe_runtime(prof: RuntimeProfile) -> str:
+    return f"{prof.host}:{prof.port}/{prof.region}"
+""",
+    }
+    _, report = _analyze(tmp_path / "clean", files)
+    by_key = {ci.key: ci for ci in report.config_ingress}
+    for env_key in ("APP_HOST", "APP_PORT", "APP_REGION"):
+        assert by_key[env_key].status == "crystallized"
+        assert by_key[env_key].crystallized_concept_ids == ("typed:runtime_env.RuntimeProfile",)
+    assert not any("CONFIG_SPRAWL" in c.pattern_tags for c in report.concepts)
+
+    # Single non-config module reading >= 3 uncrystallized env vars still reports CONFIG_SPRAWL.
+    uncryst_files = {
+        **files,
+        "legacy_worker.py": """
+import os
+
+def read_raw() -> str:
+    return f"{os.getenv('RAW_A')}:{os.getenv('RAW_B')}:{os.getenv('RAW_C')}"
+""",
+    }
+    _, rep_uncryst = _analyze(tmp_path / "uncryst", uncryst_files)
+    uncryst_key = {ci.key: ci.status for ci in rep_uncryst.config_ingress}
+    assert uncryst_key["APP_HOST"] == "crystallized"
+    assert uncryst_key["RAW_A"] == "scattered"
+    raw_a = _concept(rep_uncryst, "env:RAW_A")
+    assert raw_a is not None and "CONFIG_SPRAWL" in raw_a.pattern_tags
+
+    # Two non-config modules reading the same env var still reports CONFIG_SPRAWL even if one
+    # module crystallizes it.
+    cross_files = {
+        **files,
+        "rogue_worker.py": """
+import os
+
+def get_host() -> str:
+    return os.getenv("APP_HOST", "localhost")
+""",
+    }
+    _, rep_cross = _analyze(tmp_path / "cross", cross_files)
+    cross_key = {ci.key: ci.status for ci in rep_cross.config_ingress}
+    assert cross_key["APP_HOST"] == "scattered"
+    prof = _concept(rep_cross, "RuntimeProfile")
+    assert prof is not None and "CONFIG_SPRAWL" in prof.pattern_tags
+
+
+def test_bare_text_io_and_shared_loader_priority_with_toml_support(tmp_path: Path) -> None:
+    bare_io_files = {
+        "audit_a/hasher.py": """
+import hashlib
+from pathlib import Path
+
+def hash_policy(root: Path) -> str:
+    raw = (root / "configs/policy.toml").read_bytes()
+    return hashlib.sha256(raw).hexdigest()
+""",
+        "audit_b/snapshot.py": """
+from pathlib import Path
+
+def save_audit(content: str) -> None:
+    Path("audit_out/snap.txt").write_text(content)
+
+def capture_policy(root: Path) -> str:
+    text = (root / "configs/policy.toml").read_text(encoding="utf-8")
+    save_audit(text)
+    with open(root / "configs/rules.yaml", encoding="utf-8") as fh:
+        rules_raw = fh.read()
+    return text + rules_raw
+""",
+        "audit_c/scanner.py": """
+from pathlib import Path
+
+def scan_rules(root: Path) -> str:
+    return scan_text(root / "configs/rules.yaml")
+
+def scan_text(path: Path) -> str:
+    return str(path)
+""",
+    }
+    facts_bare, rep_bare = _analyze(tmp_path / "bare", bare_io_files)
+    anchors_bare = [
+        anc
+        for m in facts_bare.modules
+        for anc in m.schema_anchors
+        if anc.value in {"configs/policy.toml", "configs/rules.yaml"}
+    ]
+    assert {anc.value for anc in anchors_bare} == {"configs/policy.toml", "configs/rules.yaml"}
+    assert all(anc.access_kind == "unknown" for anc in anchors_bare)
+    assert all(anc.reader is None for anc in anchors_bare)
+    assert _concept(rep_bare, "configs/policy.toml") is None
+    assert _concept(rep_bare, "configs/rules.yaml") is None
+
+    # Shared loader priority: bare read_text() + custom parse_named_yaml() merges to fn:<loader>,
+    # even when yaml.safe_load() also appears in the same scope.
+    shared_loader_files = {
+        "pkg_cfg/loader.py": """
+import yaml
+
+def parse_named_yaml(raw: str) -> dict:
+    return yaml.safe_load(raw)
+""",
+        "svc_alpha/use.py": """
+from pathlib import Path
+from pkg_cfg.loader import parse_named_yaml
+
+def run_alpha(root: Path) -> dict:
+    text = (root / "configs/shared_named.yaml").read_text(encoding="utf-8")
+    return parse_named_yaml(text)
+""",
+        "svc_beta/use.py": """
+import yaml
+from pathlib import Path
+from pkg_cfg.loader import parse_named_yaml
+
+def run_beta(root: Path) -> dict:
+    path = root / "configs/shared_named.yaml"
+    raw = path.read_text(encoding="utf-8")
+    _ = yaml.safe_load(raw)
+    return parse_named_yaml(raw)
+""",
+    }
+    facts_shared, rep_shared = _analyze(tmp_path / "shared", shared_loader_files)
+    readers_shared = {
+        (m.module_id, anc.reader)
+        for m in facts_shared.modules
+        for anc in m.schema_anchors
+        if anc.value == "configs/shared_named.yaml"
+    }
+    assert readers_shared == {
+        ("svc_alpha.use", "pkg_cfg.loader.parse_named_yaml"),
+        ("svc_beta.use", "pkg_cfg.loader.parse_named_yaml"),
+    }
+    assert _concept(rep_shared, "configs/shared_named.yaml") is None
+
+    # Independent tomllib / tomli parsing on the same .toml file triggers CROSS_BOUNDARY_REPARSE.
+    toml_reparse_files = {
+        "mod_one/read_toml.py": """
+import tomllib
+from pathlib import Path
+
+def read_one(root: Path) -> dict:
+    raw = (root / "configs/settings_app.toml").read_text(encoding="utf-8")
+    return tomllib.loads(raw)
+""",
+        "mod_two/read_toml.py": """
+import tomli
+from pathlib import Path
+
+def read_two(root: Path) -> dict:
+    with open(root / "configs/settings_app.toml", "rb") as fh:
+        return tomli.load(fh)
+""",
+    }
+    _, rep_toml = _analyze(tmp_path / "toml_tp", toml_reparse_files)
+    toml_c = _concept(rep_toml, "configs/settings_app.toml")
+    assert toml_c is not None and "CROSS_BOUNDARY_REPARSE" in toml_c.pattern_tags
+
+
+def test_configparser_read_is_structured_while_handle_read_is_bare_io(tmp_path: Path) -> None:
+    sample = tmp_path / "cp_vs_handle.py"
+    sample.write_text(
+        """
+import configparser
+from pathlib import Path
+
+def read_via_cp(root: Path) -> None:
+    cp = configparser.ConfigParser()
+    cp.read(root / "configs/cp_a.toml")
+    configparser.ConfigParser().read(root / "configs/cp_b.toml")
+
+def read_via_handle(root: Path) -> str:
+    with open(root / "configs/bare_c.toml", encoding="utf-8") as fh:
+        return fh.read()
+""",
+        encoding="utf-8",
+    )
+    mod, err = PythonAstExtractor().extract_file(sample, module_id="cp_mod", package_id="cp_mod")
+    assert err is None and mod is not None
+    by_val = {anc.value: (anc.access_kind, anc.reader) for anc in mod.schema_anchors}
+    assert by_val["configs/cp_a.toml"] == ("read", "configparser.ConfigParser.read")
+    assert by_val["configs/cp_b.toml"] == ("read", "configparser.ConfigParser.read")
+    assert by_val["configs/bare_c.toml"] == ("unknown", None)

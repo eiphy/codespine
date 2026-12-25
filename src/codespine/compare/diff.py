@@ -213,12 +213,12 @@ def compare_reports(
     health_before = (
         base_norm.health
         if base_norm.health is not None
-        else compute_health_summary(base_norm.concepts)
+        else compute_health_summary(base_norm.concepts, module_count=base_norm.stats.module_count)
     )
     health_after = (
         head_norm.health
         if head_norm.health is not None
-        else compute_health_summary(head_norm.concepts)
+        else compute_health_summary(head_norm.concepts, module_count=head_norm.stats.module_count)
     )
 
     debt_delta = round(health_after.representation_debt - health_before.representation_debt, 2)

@@ -151,19 +151,21 @@ class OrderShadow:
     limit_price: float
 """,
             "exec_a/handler.py": """
+import yaml
 from core.order import Order, _internal_copy
 
 def run_manual(raw: dict) -> Order:
-    cfg = open("configs/live.yaml").read()
+    cfg = yaml.safe_load(open("configs/live.yaml"))
     direct = Order(**raw)
     _internal_copy(direct)
     return direct
 """,
             "exec_b/consumer.py": """
+import yaml
 from core.order import Order
 
 def read_cfg(o: Order) -> str:
-    cfg = open("configs/live.yaml").read()
+    cfg = yaml.safe_load(open("configs/live.yaml"))
     return o.symbol
 """,
             "pipeline_a/frames.py": """
@@ -268,7 +270,7 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.4"
+    assert pyproject["project"]["version"] == "0.1.5"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"
@@ -278,6 +280,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
         (src_root / "parsers" / "_python_entrypoints.py").resolve(),
         (src_root / "parsers" / "_python_flow.py").resolve(),
         (src_root / "parsers" / "_python_types.py").resolve(),
+        (src_root / "parsers" / "_python_anchors.py").resolve(),
         (src_root / "parsers" / "_python_aliases.py").resolve(),
         (src_root / "parsers" / "_python_chains.py").resolve(),
         (src_root / "parsers" / "_python_module.py").resolve(),
@@ -302,6 +305,10 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
         if rel == "parsers/_python_types.py":
             assert "codespine.parsers.python" not in imports
             assert "codespine.parsers._python_body" not in imports
+        if rel == "parsers/_python_anchors.py":
+            assert "codespine.parsers.python" not in imports
+            assert "codespine.parsers._python_body" not in imports
+            assert "codespine.parsers._python_types" not in imports
         if rel in {
             "parsers/_python_flow.py",
             "parsers/_python_aliases.py",
@@ -572,9 +579,7 @@ def run_app(raw: dict) -> str:
     assert len(ids) == len(set(ids)), f"Duplicate concept_ids: {ids}"
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    assert len(carriers) == 3
-    # Function-local enum dict rank_table must NOT become a carrier
-    assert not any("high" in c.canonical_name for c in carriers)
+    assert carriers == []
 
     by_name = {c.canonical_name: c for c in report.concepts}
     assert "SCHEMA_CHURN" not in by_name["Branch"].pattern_tags
@@ -1176,79 +1181,82 @@ class BystanderModel:
     value: int
 """,
             "bystander/m1.py": """
+import yaml
 from pathlib import Path
 from bystander.schema import BystanderModel
 
 SCHEMA_TAG = "turn-report/v1"
 
 def load_one() -> BystanderModel:
-    _ = Path("configs/shared_app.yaml").read_text()
+    _ = yaml.safe_load(Path("configs/shared_app.yaml").read_text())
     return BystanderModel("a", 1)
 """,
             "bystander/m2.py": """
+import yaml
 from pathlib import Path
 
-def read_two() -> str:
-    return Path("configs/shared_app.yaml").read_text()
+def read_two() -> dict:
+    return yaml.safe_load(Path("configs/shared_app.yaml").read_text())
 """,
             "bystander/m3.py": """
+import yaml
 from pathlib import Path
 
-def read_three() -> str:
-    return Path("configs/shared_app.yaml").read_text()
+def read_three() -> dict:
+    return yaml.safe_load(Path("configs/shared_app.yaml").read_text())
 """,
             "carrier_spine_a/m.py": """
-def step_a(d: dict) -> dict:
-    return {"c1": d["c1"], "c2": d["c2"], "c3": d["c3"]}
+def step_a(df):
+    return df.select("c1", "c2", "c3")
 """,
             "carrier_spine_b/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_b(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_b(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_c/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_c(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_c(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_d/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_d(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_d(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_e/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_e(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_e(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_f/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_f(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_f(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_g/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_g(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_g(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
             "carrier_spine_h/m.py": """
 from carrier_spine_a.m import step_a
 
-def step_h(d: dict) -> str:
-    out = step_a(d)
-    return str(out["c1"]) + str(out["c2"]) + str(out["c3"])
+def step_h(df):
+    out = step_a(df)
+    return out.filter("c1", "c2", "c3")
 """,
         },
     )
@@ -1310,8 +1318,8 @@ def step_h(d: dict) -> str:
     carrier_shells = [sh for sh in turn_c.shells if sh.shell_kind == "carrier"]
     assert len(carrier_shells) == 1
     assert carrier_shells[0].module_id == "ext_shadow.carrier_only"
-    # Internal clone_turn (to_dict + **unpack) yields split_identity=10.0, forward_turn ignored
-    assert turn_c.friction_breakdown.split_identity == 34.0
+    # Internal clone_turn (to_dict + **unpack) yields roundtrip_pts=5.0 (export exempted)
+    assert turn_c.friction_breakdown.split_identity == 29.0
 
     # Pure self-parser + same-component adapter dict -> 0 PARALLEL_SHADOWS, 0 carriers;
     # same-component carrier with .rename() preserves SCHEMA_CHURN only
@@ -1703,7 +1711,160 @@ def step_beta() -> str:
     assert "CONFIG_SPRAWL" in k1_c.pattern_tags
     assert k1_c.friction_breakdown.contract_leak == 14.0
 
-    carrier_cfg = next(c for c in report.concepts if c.primary_kind == "carrier")
-    assert "CONFIG_SPRAWL" in carrier_cfg.pattern_tags
-    assert carrier_cfg.friction_breakdown.contract_leak >= 20.0
-    assert any(st.kind == "config_sprawl" for st in carrier_cfg.friction_sites)
+    # Standalone bare-dict config carriers are retired; env-var ingress anchors remain active.
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
+
+
+def test_one_way_serialization_exports_exempted_while_roundtrip_unpack_retained(
+    tmp_path: Path,
+) -> None:
+    from codespine.ir.facts import ConversionFact, FunctionFact
+
+    src = _write_tree(
+        tmp_path,
+        {
+            "pkg/models.py": """
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class ToDictModel:
+    alpha: str
+    beta: str
+
+@dataclass(frozen=True)
+class AsDictModel:
+    gamma: str
+    delta: str
+
+@dataclass(frozen=True)
+class DumpModel:
+    epsilon: str
+    zeta: str
+
+@dataclass(frozen=True)
+class DictModel:
+    eta: str
+    theta: str
+
+@dataclass(frozen=True)
+class RoundtripToDict:
+    item_id: str
+    label: str
+
+@dataclass(frozen=True)
+class RoundtripAsDict:
+    code: str
+    value: int
+
+@dataclass(frozen=True)
+class RoundtripDump:
+    key: str
+    note: str
+""",
+            "pkg_ext/exports.py": """
+from dataclasses import asdict
+from pkg.models import AsDictModel, DictModel, DumpModel, ToDictModel
+
+def export_all(
+    m1: ToDictModel,
+    m2: AsDictModel,
+    m3: DumpModel,
+    m4: DictModel,
+) -> tuple[dict, dict, dict, dict]:
+    return m1.to_dict(), asdict(m2), m3.model_dump(), m4.dict()
+""",
+            "pkg/clones.py": """
+from dataclasses import asdict
+from pkg.models import RoundtripAsDict, RoundtripDump, RoundtripToDict
+
+def clone_via_to_dict(m: RoundtripToDict) -> RoundtripToDict:
+    d = m.to_dict()
+    return RoundtripToDict(**d)
+
+def clone_via_asdict(m: RoundtripAsDict) -> RoundtripAsDict:
+    d = asdict(m)
+    return RoundtripAsDict(**d)
+
+def clone_via_dump(m: RoundtripDump) -> RoundtripDump:
+    d = m.model_dump()
+    return RoundtripDump(**d)
+""",
+        },
+    )
+
+    _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
+    by_name = {c.canonical_name: c for c in report.concepts}
+
+    for name, expected_fields in (
+        ("ToDictModel", ("alpha", "beta")),
+        ("AsDictModel", ("delta", "gamma")),
+        ("DumpModel", ("epsilon", "zeta")),
+        ("DictModel", ("eta", "theta")),
+    ):
+        concept = by_name[name]
+        assert concept.friction_breakdown.split_identity == 0.0
+        assert not any(site.kind == "split_identity" for site in concept.friction_sites)
+        assert concept.field_usage.serialized_only_fields == expected_fields
+
+    for name in ("RoundtripToDict", "RoundtripAsDict", "RoundtripDump"):
+        concept = by_name[name]
+        split_sites = [site for site in concept.friction_sites if site.kind == "split_identity"]
+        assert len(split_sites) == 1
+        assert "**unpack" in split_sites[0].detail
+        assert concept.friction_breakdown.split_identity == 5.0
+
+    # IR-level check covers the remaining one-way serialization verbs.
+    ir_methods = ("to_json", "as_dict", "to_mapping", "to_row", "to_payload")
+    types = tuple(
+        TypeFact(
+            f"ir_pkg.models.Rec{i}",
+            f"Rec{i}",
+            "record",
+            (f"f{i}_a", f"f{i}_b"),
+            False,
+            i + 1,
+        )
+        for i, via in enumerate(ir_methods)
+    )
+    funcs = tuple(
+        FunctionFact(
+            f"ir_pkg.exports.export_{i}",
+            f"export_{i}",
+            i + 1,
+            params=(ParamFact("rec", (f"ir_pkg.models.Rec{i}",), False),),
+            roundtrips=(ConversionFact("rec", "record", "out", "mapping", via, i + 1),),
+        )
+        for i, via in enumerate(ir_methods)
+    )
+    ir_facts = CodeFacts(
+        schema_version=FACTS_SCHEMA_VERSION,
+        languages=("python",),
+        roots=(".",),
+        modules=(
+            ModuleFacts(
+                module_id="ir_pkg.models",
+                package_id="ir_pkg",
+                file_path="ir_pkg/models.py",
+                language="python",
+                types=types,
+            ),
+            ModuleFacts(
+                module_id="ir_pkg.exports",
+                package_id="ir_pkg",
+                file_path="ir_pkg/exports.py",
+                language="python",
+                imports=tuple(
+                    ImportFact("ir_pkg.models", f"Rec{i}", None, False, i + 1)
+                    for i in range(len(ir_methods))
+                ),
+                functions=funcs,
+            ),
+        ),
+    )
+    ir_report = analyze_facts(ir_facts, min_modules=2)
+    ir_by_name = {c.canonical_name: c for c in ir_report.concepts}
+    for i in range(len(ir_methods)):
+        concept = ir_by_name[f"Rec{i}"]
+        assert concept.friction_breakdown.split_identity == 0.0
+        assert not any(site.kind == "split_identity" for site in concept.friction_sites)
+        assert concept.field_usage.serialized_only_fields == (f"f{i}_a", f"f{i}_b")

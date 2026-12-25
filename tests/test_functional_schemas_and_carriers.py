@@ -195,19 +195,9 @@ def other_single(y: str) -> dict[str, str]:
     _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    order_carriers = [
-        c
-        for c in carriers
-        if {"order_id", "symbol", "status", "unused_meta"} <= set(c.shells[0].fields)
-    ]
-    assert len(order_carriers) == 1
-    oc = order_carriers[0]
-    assert oc.spine_metrics.module_reach >= 2
-    assert "mod_b.consumer.inspect_status" in oc.consumers
-    assert "status" not in oc.field_usage.write_only_keys
-    assert set(oc.field_usage.write_only_keys) == {"order_id", "symbol", "unused_meta"}
+    assert carriers == []
 
-    # Unrelated 1-key {"id": ...} dicts across modules without call edges must not merge
+    # Unrelated 1-key {"id": ...} dicts across modules never form concepts or merge
     unrelated_fns = {"mod_c.factory.unrelated_single", "mod_d.other.other_single"}
     for c in report.concepts:
         concept_fns = set(c.producers) | set(c.consumers)
@@ -370,78 +360,50 @@ def consume_external(ext: dict[str, str]) -> str:
     )
     _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-
-    dead = [c for c in carriers if "DEAD_CARRIER" in c.pattern_tags]
-    assert len(dead) == 1
-    assert dead[0].zone == "zombie"
-    assert dead[0].spine_score == 0.0
-    assert set(dead[0].field_usage.write_only_keys) == {"k1", "k2", "k3"}
-
-    # json.dumps(local_only) is NOT a resolved intra-repo boundary export
-    assert not any(
-        {"j1", "j2", "j3"} <= {f for sh in c.shells for f in sh.fields} for c in carriers
-    )
-
-    active = [c for c in carriers if "read_a" in c.shells[0].fields]
-    assert len(active) == 1
-    assert set(active[0].field_usage.write_only_keys) == {
-        "write_dead_1",
-        "write_dead_2",
-        "write_dead_3",
-    }
-    assert active[0].field_usage.unbacked_read_keys == ("ghost_key",)
-    assert "COHESION_BLOAT" in active[0].pattern_tags
-    assert 6.0 <= active[0].friction_breakdown.cohesion_bloat <= 12.0
-
-    # Pure external json.loads dict must NOT emit unbacked_read_keys
-    ext = [
-        c
-        for c in carriers
-        if {"host", "port", "scheme"} <= {f for sh in c.shells for f in sh.fields}
-    ]
-    assert len(ext) == 1
-    assert ext[0].spine_metrics.module_reach == 2
-    assert ext[0].field_usage.unbacked_read_keys == ()
-
-    # TRIVIAL_CARRIER gets TRIVIAL_CARRIER without COHESION_BLOAT
-    trivial = [c for c in carriers if "TRIVIAL_CARRIER" in c.pattern_tags]
-    assert len(trivial) == 1
-    assert "COHESION_BLOAT" not in trivial[0].pattern_tags
-    assert 8.0 <= trivial[0].friction_breakdown.cohesion_bloat <= 12.0
-    assert any(s.kind == "trivial_carrier" for s in trivial[0].friction_sites)
-
-    # Dynamic key cache lookup table must not trigger TRIVIAL_CARRIER or DEAD_CARRIER
-    assert all("cache" not in c.canonical_name for c in dead + trivial)
+    assert carriers == []
+    assert not any("DEAD_CARRIER" in c.pattern_tags for c in report.concepts)
+    assert not any("TRIVIAL_CARRIER" in c.pattern_tags for c in report.concepts)
 
 
 def test_large_carrier_orthogonal_slice_cohesion_bloat(tmp_path: Path) -> None:
-    fields = ", ".join(f'"k{i:02d}": {i}' for i in range(1, 13))
+    writes = "\n    ".join(f'frame["k{i:02d}"] = {i}' for i in range(1, 13))
     src = _write_pkg(
         tmp_path,
         {
             "producer.py": f"""
+from pandas import DataFrame
 from slice_a.a import use_a1
 from slice_b.b import use_b1
-from slice_c.c import use_c1, use_c2
+from slice_c.c import use_c1
+from slice_d.d import use_d1
 
-def dispatch() -> int:
-    cfg = {{{fields}}}
-    return use_a1(cfg) + use_b1(cfg) + use_c1(cfg) + use_c2(cfg)
+def dispatch(frame: DataFrame) -> int:
+    {writes}
+    return use_a1(frame) + use_b1(frame) + use_c1(frame) + use_d1(frame)
 """,
             "slice_a/a.py": """
-def use_a1(cfg: dict[str, int]) -> int:
-    return cfg["k01"]
+from pandas import DataFrame
+
+def use_a1(frame: DataFrame) -> int:
+    return frame["k01"]
 """,
             "slice_b/b.py": """
-def use_b1(cfg: dict[str, int]) -> int:
-    return cfg["k02"]
+from pandas import DataFrame
+
+def use_b1(frame: DataFrame) -> int:
+    return frame["k02"]
 """,
             "slice_c/c.py": """
-def use_c1(cfg: dict[str, int]) -> int:
-    return cfg["k03"]
+from pandas import DataFrame
 
-def use_c2(cfg: dict[str, int]) -> int:
-    return cfg["k04"]
+def use_c1(frame: DataFrame) -> int:
+    return frame["k03"]
+""",
+            "slice_d/d.py": """
+from pandas import DataFrame
+
+def use_d1(frame: DataFrame) -> int:
+    return frame["k04"]
 """,
         },
     )
@@ -452,6 +414,10 @@ def use_c2(cfg: dict[str, int]) -> int:
     assert len(large) == 1
     assert "COHESION_BLOAT" in large[0].pattern_tags
     assert large[0].friction_breakdown.cohesion_bloat >= 10.0
+    assert any(
+        s.kind == "cohesion_bloat" and "Low cohesion across 4 modules/4 readers" in s.detail
+        for s in large[0].friction_sites
+    )
 
 
 def test_single_module_trivial_carrier_three_functions_and_ir_compat(tmp_path: Path) -> None:
@@ -472,10 +438,8 @@ def step3(env: dict[str, str]) -> str:
         },
     )
     _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
-    trivial = [c for c in report.concepts if "TRIVIAL_CARRIER" in c.pattern_tags]
-    assert len(trivial) == 1
-    assert "COHESION_BLOAT" not in trivial[0].pattern_tags
-    assert 8.0 <= trivial[0].friction_breakdown.cohesion_bloat <= 12.0
+    assert not any("TRIVIAL_CARRIER" in c.pattern_tags for c in report.concepts)
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
 
     # Legacy IR v4 backwards compatibility without new keys
     legacy_ka = KeyAccessFact.from_dict(
@@ -683,26 +647,7 @@ def read_line_check(d: dict[str, int]) -> int:
     )
     _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-
-    small = [c for c in carriers if "r1" in {f for s in c.shells for f in s.fields}]
-    assert len(small) == 1
-    assert small[0].field_usage.write_only_keys == ("w1",)
-    assert small[0].friction_breakdown.cohesion_bloat == 0.0
-    assert "COHESION_BLOAT" not in small[0].pattern_tags
-
-    large = [c for c in carriers if "k12" in {f for s in c.shells for f in s.fields}]
-    assert len(large) == 1
-    assert large[0].field_usage.write_only_keys == ("k11", "k12")
-    assert "COHESION_BLOAT" in large[0].pattern_tags
-    assert 6.0 <= large[0].friction_breakdown.cohesion_bloat <= 12.0
-    large_sites = [s for s in large[0].friction_sites if s.kind == "cohesion_bloat"]
-    assert large_sites and large_sites[0].symbol == "send_large" and large_sites[0].line == 8
-
-    line_c = [c for c in carriers if "stale_a" in {f for s in c.shells for f in s.fields}]
-    assert len(line_c) == 1
-    assert line_c[0].friction_breakdown.cohesion_bloat >= 6.0
-    bloat_sites = [s for s in line_c[0].friction_sites if s.kind == "cohesion_bloat"]
-    assert bloat_sites and bloat_sites[0].line == 14
+    assert carriers == []
 
 
 def test_dynamic_methods_typing_subscripts_noarg_factory_relay_and_table_exemption(
@@ -789,22 +734,14 @@ def two_step_b(box: dict[str, str]) -> str:
     )
     assert any(ka.var_name == "bag" and ka.has_dynamic_key for ka in td_fn.key_accesses)
 
-    # No-arg factory + 0-key relay bridges across all 3 modules
-    xyz = [
-        c
+    # Bare-dict factory + 0-key relay no longer emits a standalone carrier concept
+    assert not any(
+        c.primary_kind == "carrier" and {"x", "y", "z"} <= {f for s in c.shells for f in s.fields}
         for c in report.concepts
-        if c.primary_kind == "carrier"
-        and {"x", "y", "z"} <= {f for s in c.shells for f in s.fields}
-    ]
-    assert len(xyz) == 1
-    assert xyz[0].spine_metrics.module_reach == 3
-    assert xyz[0].field_usage.write_only_keys == ("y", "z")
+    )
 
     # Single-column table and single-module 2-fn single-key dict must NOT trigger TRIVIAL_CARRIER
-    trivial_names = {
-        c.canonical_name for c in report.concepts if "TRIVIAL_CARRIER" in c.pattern_tags
-    }
-    assert all("only_col" not in n and "pair_k" not in n for n in trivial_names)
+    assert not any("TRIVIAL_CARRIER" in c.pattern_tags for c in report.concepts)
 
 
 def test_hub_barrier_blocks_carrier_cross_merge(tmp_path: Path) -> None:
@@ -839,15 +776,15 @@ from models import {", ".join(f"M{i}" for i in range(8))}
             "side_a.py": """
 from hub import central_hub
 
-def call_from_a() -> int:
-    left = {"k1": 1, "k2": 2, "k3": 3}
+def call_from_a(df):
+    left = df.select("k1", "k2", "k3")
     return central_hub(left)
 """,
             "side_b.py": """
 from hub import central_hub
 
-def call_from_b() -> int:
-    right = {"r1": 1, "r2": 2, "r3": 3}
+def call_from_b(df):
+    right = df.select("r1", "r2", "r3")
     return central_hub(right)
 """,
         },
@@ -858,3 +795,516 @@ def call_from_b() -> int:
     for c in carriers:
         all_keys = {f for sh in c.shells for f in sh.fields}
         assert not ({"k1", "r1"} <= all_keys)
+
+
+def test_boundary_write_only_dict_keeps_ledger_without_cohesion_bloat(tmp_path: Path) -> None:
+    typed_fields = "\n".join(f"    f{i:02d}: str" for i in range(1, 13))
+    src = _write_pkg(
+        tmp_path,
+        {
+            "models.py": f"""
+from dataclasses import dataclass
+
+@dataclass
+class WideRecord:
+{typed_fields}
+""",
+            "producer.py": """
+from consumer_a import read_a
+from consumer_b import read_b
+from consumer_c import read_c
+from consumer_d import read_d
+from models import WideRecord
+
+def emit_payload(rec: WideRecord) -> str:
+    summary = {
+        "status": "ok",
+        "detail": "done",
+        "extra_one": "1",
+        "extra_two": "2",
+    }
+    return read_a(rec, summary) + read_b(rec) + read_c(rec) + read_d(rec)
+""",
+            "consumer_a.py": """
+from models import WideRecord
+
+def read_a(rec: WideRecord, summary: dict[str, str]) -> str:
+    return rec.f01 + summary["status"]
+""",
+            "consumer_b.py": """
+from models import WideRecord
+
+def read_b(rec: WideRecord) -> str:
+    return rec.f04
+""",
+            "consumer_c.py": """
+from models import WideRecord
+
+def read_c(rec: WideRecord) -> str:
+    return rec.f07
+""",
+            "consumer_d.py": """
+from models import WideRecord
+
+def read_d(rec: WideRecord) -> str:
+    return rec.f10
+""",
+        },
+    )
+    _, report = analyze_paths([src], AnalyzeOptions(min_modules=2))
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
+
+    wide = next(c for c in report.concepts if c.canonical_name == "WideRecord")
+    assert "COHESION_BLOAT" in wide.pattern_tags
+    assert wide.friction_breakdown.cohesion_bloat >= 10.0
+    assert any(s.kind == "cohesion_bloat" for s in wide.friction_sites)
+
+
+def test_derived_mapping_views_generic_keys_and_no_manual_dict_bypass(tmp_path: Path) -> None:
+    src = _write_pkg(
+        tmp_path / "derived_repo",
+        {
+            "domain/models.py": """
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Invoice:
+    invoice_id: str
+    customer_ref: str
+    amount_cents: int
+    currency_code: str
+
+@dataclass(frozen=True)
+class Order:
+    order_id: str
+    buyer_ref: str
+    sku_code: str
+    qty_count: int
+    region_code: str
+
+@dataclass(frozen=True)
+class Customer:
+    customer_id: str
+    segment_key: str
+    tier_label: str
+    country_iso: str
+
+@dataclass(frozen=True)
+class MixedItem:
+    item_id: str
+    lot_code: str
+    unit_cost: int
+    unit_tax: int
+
+@dataclass(frozen=True)
+class RoundtripItem:
+    rt_id: str
+    rt_code: str
+    rt_value: int
+    rt_note: str
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, object]) -> "RoundtripItem":
+        return cls(**raw)
+
+def create_order(
+    order_id: str,
+    buyer_ref: str,
+    sku_code: str,
+    qty_count: int,
+    region_code: str,
+) -> Order:
+    return Order(order_id, buyer_ref, sku_code, qty_count, region_code)
+""",
+            "presenters/invoice_view.py": """
+from domain.models import Invoice
+from presenters.sink import render_invoice_payload, render_partial_payload
+
+def present_invoice(inv: Invoice) -> str:
+    payload = {
+        "invoice_id": inv.invoice_id,
+        "customer_ref": inv.customer_ref,
+        "amount_cents": inv.amount_cents,
+        "currency_code": inv.currency_code,
+    }
+    return render_invoice_payload(payload)
+
+def present_partial_invoice(inv: Invoice) -> str:
+    subset = {"invoice_id": inv.invoice_id, "amount_cents": inv.amount_cents}
+    return render_partial_payload(subset)
+""",
+            "presenters/sink.py": """
+def render_invoice_payload(payload: dict[str, object]) -> str:
+    return (
+        f"{payload['invoice_id']}:{payload['customer_ref']}:"
+        f"{payload['amount_cents']}:{payload['currency_code']}"
+    )
+
+def render_partial_payload(subset: dict[str, object]) -> str:
+    return f"{subset['invoice_id']}:{subset['amount_cents']}"
+
+def read_combined(both: dict[str, object]) -> str:
+    return f"{both['order_id']}:{both['customer_id']}"
+""",
+            "presenters/ambiguous.py": """
+from domain.models import Customer, Order
+from presenters.sink import read_combined
+
+def combine_partial(order: Order, customer: Customer) -> str:
+    both = {"order_id": order.order_id, "customer_id": customer.customer_id}
+    return read_combined(both)
+""",
+            "mixed_pkg/paths.py": """
+from domain.models import MixedItem
+from mixed_pkg.sink import emit_mixed
+
+def export_mixed(item: MixedItem) -> str:
+    body = {
+        "item_id": item.item_id,
+        "lot_code": item.lot_code,
+        "unit_cost": item.unit_cost,
+        "unit_tax": item.unit_tax,
+    }
+    return emit_mixed(body)
+
+def forge_mixed(item_id: str, lot_code: str, unit_cost: int, unit_tax: int) -> str:
+    body = {
+        "item_id": item_id,
+        "lot_code": lot_code,
+        "unit_cost": unit_cost,
+        "unit_tax": unit_tax,
+    }
+    return emit_mixed(body)
+""",
+            "mixed_pkg/sink.py": """
+def emit_mixed(body: dict[str, object]) -> str:
+    return f"{body['item_id']}:{body['lot_code']}:{body['unit_cost']}:{body['unit_tax']}"
+""",
+            "rt_pkg/clone.py": """
+from domain.models import RoundtripItem
+
+def touch_raw(raw: dict[str, object]) -> str:
+    return str(raw["rt_id"])
+
+def rebuild_item(item: RoundtripItem) -> RoundtripItem:
+    raw = {
+        "rt_id": item.rt_id,
+        "rt_code": item.rt_code,
+        "rt_value": item.rt_value,
+        "rt_note": item.rt_note,
+    }
+    _ = touch_raw(raw)
+    return RoundtripItem(**raw)
+""",
+            "ext_orders/manual_dict.py": """
+from domain.models import Order, create_order
+
+def build_order_note(order_id: str, buyer_ref: str, sku_code: str, note: str) -> dict[str, str]:
+    payload = {
+        "order_id": order_id,
+        "buyer_ref": buyer_ref,
+        "sku_code": sku_code,
+        "note": note,
+    }
+    return payload
+
+def use_factory() -> tuple[Order, Order]:
+    first = create_order("1", "b1", "s1", 1, "us")
+    second = create_order("2", "b2", "s2", 2, "eu")
+    return first, second
+""",
+            "table_gen_a/pipe.py": """
+def load_env_a(df):
+    return df.select("schema", "items", "ok", "result", "state")
+""",
+            "table_gen_b/pipe.py": """
+def load_env_b(df):
+    return df.select("schema", "items", "ok", "result", "state")
+""",
+        },
+    )
+    _, report = analyze_paths([src], AnalyzeOptions(min_modules=1))
+    by_name = {c.canonical_name: c for c in report.concepts}
+
+    # One-way full + partial presenter and multi-hop reader extend Invoice reach with 0 shadow.
+    inv = by_name["Invoice"]
+    assert "PARALLEL_SHADOWS" not in inv.pattern_tags
+    assert not any(sh.shell_kind == "carrier" for sh in inv.shells)
+    assert "presenters.invoice_view.present_invoice" in inv.consumers
+    assert "presenters.invoice_view.present_partial_invoice" in inv.consumers
+    assert "presenters.sink.render_invoice_payload" in inv.consumers
+    assert "presenters.sink.render_partial_payload" in inv.consumers
+
+    # Mixed derived presenter + unreferenced hard-coded writer still reports PARALLEL_SHADOWS.
+    mixed = by_name["MixedItem"]
+    assert "PARALLEL_SHADOWS" in mixed.pattern_tags
+    assert any(sh.shell_kind == "carrier" for sh in mixed.shells)
+
+    # Reverse-constructing roundtrip fn is not exempted as a one-way presenter.
+    rt = by_name["RoundtripItem"]
+    assert "PARALLEL_SHADOWS" in rt.pattern_tags
+    assert "CONSTRUCTOR_BYPASS" in rt.pattern_tags
+
+    # Ambiguous partial dict referencing two models does not merge into either model.
+    cust = by_name["Customer"]
+    assert "presenters.sink.read_combined" not in cust.consumers
+    assert not any(sh.shell_kind == "carrier" for sh in cust.shells)
+
+    # Manual 4-key dict literal sharing 3 fields (Jaccard 0.50) emits zero CONSTRUCTOR_BYPASS.
+    order = by_name["Order"]
+    assert "presenters.sink.read_combined" not in order.consumers
+    assert "CONSTRUCTOR_BYPASS" not in order.pattern_tags
+    assert "PARALLEL_SHADOWS" not in order.pattern_tags
+
+    # Disconnected table carriers sharing only envelope stop-word keys remain separate concepts.
+    table_carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
+    env_a = [
+        c for c in table_carriers if any(sh.module_id == "table_gen_a.pipe" for sh in c.shells)
+    ]
+    env_b = [
+        c for c in table_carriers if any(sh.module_id == "table_gen_b.pipe" for sh in c.shells)
+    ]
+    assert len(env_a) == 1 and len(env_b) == 1
+    assert env_a[0].concept_id != env_b[0].concept_id
+
+
+def test_serialization_export_guards_and_generic_partial_overlap(tmp_path: Path) -> None:
+    src = _write_pkg(
+        tmp_path / "serial_guards",
+        {
+            "domain/items.py": """
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class SerialMixed:
+    item_id: str
+    lot_code: str
+    unit_cost: int
+    unit_tax: int
+
+@dataclass(frozen=True)
+class SerialRt:
+    rt_id: str
+    rt_code: str
+    rt_value: int
+    rt_note: str
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, object]) -> "SerialRt":
+        return cls(**raw)
+
+@dataclass(frozen=True)
+class EnvelopeOwner:
+    id: str
+    schema: str
+    ok: bool
+    result: str
+    domain_token: str
+""",
+            "ext_serial/mixed.py": """
+from dataclasses import asdict
+from domain.items import SerialMixed
+from ext_serial.sinks import emit_serial_mixed
+
+def export_via_asdict(item: SerialMixed) -> str:
+    body = asdict(item)
+    return emit_serial_mixed(body)
+
+def forge_serial_mixed(item_id: str, lot_code: str, unit_cost: int, unit_tax: int) -> str:
+    body = {
+        "item_id": item_id,
+        "lot_code": lot_code,
+        "unit_cost": unit_cost,
+        "unit_tax": unit_tax,
+    }
+    return emit_serial_mixed(body)
+""",
+            "ext_serial/roundtrip.py": """
+from dataclasses import asdict
+from domain.items import SerialRt
+from ext_serial.sinks import touch_rt
+
+def clone_rt(item: SerialRt) -> SerialRt:
+    raw = asdict(item)
+    _ = touch_rt(raw)
+    return SerialRt(**raw)
+""",
+            "ext_serial/unrelated.py": """
+from domain.items import EnvelopeOwner
+from ext_serial.sinks import audit_sink, env_sink
+
+def emit_with_unrelated_log(owner: EnvelopeOwner) -> str:
+    _ = owner.to_dict()
+    log_dict = {"action": "viewed", "actor": "admin"}
+    return audit_sink(log_dict)
+
+def emit_generic_envelope(owner: EnvelopeOwner) -> str:
+    env = {"id": owner.id, "schema": "v1", "ok": True, "result": "ok"}
+    return env_sink(env)
+""",
+            "ext_serial/sinks.py": """
+def emit_serial_mixed(body: dict[str, object]) -> str:
+    return f"{body['item_id']}:{body['lot_code']}:{body['unit_cost']}:{body['unit_tax']}"
+
+def touch_rt(raw: dict[str, object]) -> str:
+    return str(raw["rt_id"])
+
+def audit_sink(log_dict: dict[str, str]) -> str:
+    return f"{log_dict['action']}:{log_dict['actor']}"
+
+def env_sink(env: dict[str, object]) -> str:
+    return f"{env['id']}:{env['schema']}:{env['ok']}:{env['result']}"
+""",
+        },
+    )
+    _, report = analyze_paths([src], AnalyzeOptions(min_modules=1))
+    by_name = {c.canonical_name: c for c in report.concepts}
+
+    # Explicit serialization export in one function must not exempt a sibling hard-coded writer.
+    mixed = by_name["SerialMixed"]
+    assert "PARALLEL_SHADOWS" in mixed.pattern_tags
+    assert any(sh.shell_kind == "carrier" for sh in mixed.shells)
+
+    # Roundtrip asdict() + Model(**raw) in the same function is not exempted as a derived export.
+    rt = by_name["SerialRt"]
+    assert "CONSTRUCTOR_BYPASS" in rt.pattern_tags
+    assert "ext_serial.sinks.touch_rt" not in rt.consumers
+
+    # Unrelated audit dict and stop-word-only envelope dict do not merge into EnvelopeOwner.
+    owner = by_name["EnvelopeOwner"]
+    assert "ext_serial.sinks.audit_sink" not in owner.consumers
+    assert "ext_serial.sinks.env_sink" not in owner.consumers
+    assert not any(sh.shell_kind == "carrier" for sh in owner.shells)
+
+
+def test_carrier_generic_keys_block_typed_match_and_legacy_suppress_compat(
+    tmp_path: Path,
+) -> None:
+    from codespine.analysis._carriers import match_carrier_to_typed_root
+    from codespine.analysis._models import ClusterShell
+    from codespine.ir.facts import TypeFact
+    from codespine.ir.report import AnalysisReport
+
+    tf = TypeFact(
+        qualified_name="api.models.Envelope",
+        name="Envelope",
+        kind="record",
+        fields=("schema", "items", "ok", "result", "state", "domain_a", "domain_b"),
+        is_private=False,
+        line=1,
+    )
+    sh = ClusterShell(
+        shell_kind="typed",
+        identifier=tf.qualified_name,
+        name=tf.name,
+        detail_kind=tf.kind,
+        module_id="api.models",
+        package_id="api",
+        component_id="api",
+        root_scope="api",
+        file_path="api/models.py",
+        line=1,
+        fields=tf.fields,
+        type_fact=tf,
+    )
+    matched = match_carrier_to_typed_root(
+        {"schema", "items", "ok", "result", "state", "domain_a", "domain_b"},
+        {tf.qualified_name: [sh]},
+        set(),
+    )
+    assert matched is None
+
+    # Legacy reports and .codespine.toml suppressions referencing retired tags remain valid.
+    legacy = AnalysisReport.from_dict(
+        {
+            "schema_version": REPORT_SCHEMA_VERSION,
+            "targets": ["repo"],
+            "stats": {
+                "module_count": 1,
+                "file_count": 1,
+                "function_count": 1,
+                "type_count": 0,
+                "concept_count": 2,
+                "parse_error_count": 0,
+            },
+            "concepts": [
+                {
+                    "concept_id": "carrier:legacy_dead",
+                    "canonical_name": "carrier[a, b, c]",
+                    "primary_kind": "carrier",
+                    "spine_score": 0.0,
+                    "spine_metrics": {
+                        "root_scope_reach": 1,
+                        "component_reach": 1,
+                        "package_reach": 1,
+                        "module_reach": 1,
+                        "function_touch_count": 1,
+                        "boundary_edge_count": 0,
+                        "producer_count": 1,
+                        "consumer_count": 0,
+                    },
+                    "friction_score": 0.0,
+                    "friction_breakdown": {
+                        "split_identity": 0.0,
+                        "contract_leak": 0.0,
+                        "schema_churn": 0.0,
+                    },
+                    "field_diff": {
+                        "shared_fields": [],
+                        "shell_only_fields": {},
+                        "rename_pairs": [],
+                    },
+                    "zone": "zombie",
+                    "pattern_tags": ["DEAD_CARRIER"],
+                },
+                {
+                    "concept_id": "carrier:legacy_trivial",
+                    "canonical_name": "carrier[k]",
+                    "primary_kind": "carrier",
+                    "spine_score": 10.0,
+                    "spine_metrics": {
+                        "root_scope_reach": 1,
+                        "component_reach": 1,
+                        "package_reach": 1,
+                        "module_reach": 1,
+                        "function_touch_count": 3,
+                        "boundary_edge_count": 0,
+                        "producer_count": 1,
+                        "consumer_count": 1,
+                    },
+                    "friction_score": 9.0,
+                    "friction_breakdown": {
+                        "split_identity": 0.0,
+                        "contract_leak": 0.0,
+                        "schema_churn": 0.0,
+                        "cohesion_bloat": 9.0,
+                    },
+                    "field_diff": {
+                        "shared_fields": [],
+                        "shell_only_fields": {},
+                        "rename_pairs": [],
+                    },
+                    "zone": "normal",
+                    "pattern_tags": ["TRIVIAL_CARRIER"],
+                },
+            ],
+            "summary": {"zone_counts": {"zombie": 1, "normal": 1}, "top_hotspot_ids": []},
+        }
+    )
+    assert legacy.concepts[0].pattern_tags == ("DEAD_CARRIER",)
+    assert legacy.concepts[1].pattern_tags == ("TRIVIAL_CARRIER",)
+
+    sup_root = _write_pkg(
+        tmp_path / "sup_compat",
+        {
+            ".codespine.toml": """
+[[suppress]]
+concept = "Legacy*"
+tags = ["DEAD_CARRIER", "TRIVIAL_CARRIER"]
+reason = "Historical suppression entries remain accepted"
+""",
+            "pkg/mod.py": "def run() -> int:\n    return 1\n",
+        },
+    )
+    _, sup_report = analyze_paths([sup_root], AnalyzeOptions(min_modules=1))
+    assert sup_report.scope_warnings == ()

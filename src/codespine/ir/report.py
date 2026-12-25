@@ -252,11 +252,17 @@ class AnalysisReport:
 
     def __post_init__(self) -> None:
         if self.health is None:
-            object.__setattr__(self, "health", compute_health_summary(self.concepts))
+            object.__setattr__(
+                self,
+                "health",
+                compute_health_summary(self.concepts, module_count=self.stats.module_count),
+            )
 
     def to_dict(self) -> dict[str, object]:
         resolved_health = (
-            self.health if self.health is not None else compute_health_summary(self.concepts)
+            self.health
+            if self.health is not None
+            else compute_health_summary(self.concepts, module_count=self.stats.module_count)
         )
         return {
             "schema_version": self.schema_version,
@@ -289,11 +295,12 @@ class AnalysisReport:
                 _expect_seq(data.get("concepts", ()), "AnalysisReport.concepts")
             )
         )
+        stats = ScanStats.from_dict(_expect_mapping(data.get("stats"), "AnalysisReport.stats"))
         raw_health = data.get("health")
         health = (
             HealthSummary.from_dict(_expect_mapping(raw_health, "AnalysisReport.health"))
             if raw_health is not None
-            else compute_health_summary(concepts)
+            else compute_health_summary(concepts, module_count=stats.module_count)
         )
         component_mode = _expect_str(
             data.get("component_mode", "none"), "AnalysisReport.component_mode"
@@ -303,7 +310,7 @@ class AnalysisReport:
         return cls(
             schema_version=schema_version,
             targets=_expect_str_tuple(data.get("targets", ()), "AnalysisReport.targets"),
-            stats=ScanStats.from_dict(_expect_mapping(data.get("stats"), "AnalysisReport.stats")),
+            stats=stats,
             parse_errors=tuple(
                 ParseError.from_dict(_expect_mapping(item, f"AnalysisReport.parse_errors[{idx}]"))
                 for idx, item in enumerate(

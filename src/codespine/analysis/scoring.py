@@ -9,7 +9,6 @@ from collections.abc import Mapping, Sequence
 from codespine.analysis._aliases import build_alias_to_field, canonicalize_keys
 from codespine.analysis._config_apply import expand_and_apply_config
 from codespine.analysis._models import (
-    CARRIER_MIN_KEYS,
     EXCLUDED_ROLES,
     ConceptCluster,
     build_reexport_index,
@@ -130,32 +129,6 @@ def _is_zombie_cluster(cluster: ConceptCluster) -> bool:
         and cluster.intra_file_ref_count == 0
         and not cluster.parallel_shell_evidence
     )
-
-
-def _is_dead_carrier(cluster: ConceptCluster) -> bool:
-    return (
-        cluster.primary_kind == "carrier"
-        and not cluster.carrier_has_dynamic_key
-        and not cluster.carrier_is_serialized_sink
-        and not cluster.carrier_escaped_external
-        and not cluster.carrier_read_unknown
-        and len(cluster.carrier_written_keys) >= CARRIER_MIN_KEYS
-        and cluster.carrier_has_boundary_export
-        and len(cluster.carrier_read_keys) == 0
-    )
-
-
-def _is_single_mod_trivial_carrier(
-    cluster: ConceptCluster, mod_is_test: Mapping[str, bool]
-) -> bool:
-    if not cluster.is_trivial_carrier:
-        return False
-    non_test_funcs = {
-        sh.identifier.rpartition("::")[0]
-        for sh in cluster.shells
-        if sh.shell_kind == "carrier" and not mod_is_test.get(sh.module_id, False)
-    }
-    return len(non_test_funcs) >= 3
 
 
 def _explicit_component_reach(
@@ -336,9 +309,8 @@ def _score_friction_components(
     is_cohesion_tag = cohesion_bloat > 0.0 and any(
         site.kind == "cohesion_bloat" for site in cluster.cohesion_bloat_sites
     )
-    is_trivial_tag = not is_zombie and cluster.is_trivial_carrier
     cohesion_pts = cohesion_bloat if is_cohesion_tag else 0.0
-    trivial_pts = cohesion_bloat if (is_trivial_tag and not is_cohesion_tag) else 0.0
+    trivial_pts = 0.0
 
     tags: list[PatternTag] = []
     if ctor_bypass:
@@ -355,8 +327,6 @@ def _score_friction_components(
         tags.append("CONFIG_SPRAWL")
     if is_cohesion_tag:
         tags.append("COHESION_BLOAT")
-    if is_trivial_tag:
-        tags.append("TRIVIAL_CARRIER")
 
     dedup_sites = tuple(dict.fromkeys(sites))
     comp = FrictionComponents(
@@ -391,7 +361,6 @@ def _build_zombie_info(
     *,
     is_ref_zombie: bool,
     is_island_zombie: bool,
-    is_dead_carrier: bool,
     island_note: str,
 ) -> tuple[PatternTag | None, FrictionSite | None]:
     if is_ref_zombie:
@@ -426,24 +395,6 @@ def _build_zombie_info(
                 ),
             )
         return "UNREACHABLE_ISLAND", site
-    if is_dead_carrier:
-        site = None
-        if cluster.shells:
-            sh = cluster.shells[0]
-            written_preview = ", ".join(cluster.carrier_written_keys[:6])
-            if len(cluster.carrier_written_keys) > 6:
-                written_preview += f" (+{len(cluster.carrier_written_keys) - 6} more)"
-            site = FrictionSite(
-                file_path=sh.file_path,
-                line=sh.line,
-                symbol=sh.name,
-                kind="dead_carrier",
-                detail=(
-                    f"Write-only boundary carrier `{cluster.canonical_name}` has 0 reads "
-                    f"(written keys: {written_preview})"
-                ),
-            )
-        return "DEAD_CARRIER", site
     return None, None
 
 
@@ -475,24 +426,17 @@ def score_concepts(
 
     mod_is_test = {m.module_id: is_test_module(m.file_path, m.module_id) for m in facts.modules}
     ep_mod_by_id = {ep.entrypoint_id: ep.module_id for ep in active_boundary.entrypoints}
-    kept: list[tuple[ConceptCluster, bool, bool, bool, tuple[str, ...], SpineMetrics]] = []
+    kept: list[tuple[ConceptCluster, bool, bool, tuple[str, ...], SpineMetrics]] = []
     for cluster in all_clusters:
         is_ref_zombie = _is_zombie_cluster(cluster) and not is_library_public_type(
             cluster, active_boundary.entrypoints
         )
         is_island_zombie = cluster.concept_id in active_boundary.unreachable_island_ids
-        is_dead_carrier = _is_dead_carrier(cluster)
-        is_zombie = is_ref_zombie or is_island_zombie or is_dead_carrier
+        is_zombie = is_ref_zombie or is_island_zombie
         sprawl_info = active_boundary.sprawl_by_concept.get(cluster.concept_id)
         has_sprawl = sprawl_info is not None and bool(sprawl_info.sites)
-        is_single_mod_trivial = _is_single_mod_trivial_carrier(cluster, mod_is_test)
         mod_reach = len(cluster.touched_modules)
-        if (
-            not is_zombie
-            and not has_sprawl
-            and not is_single_mod_trivial
-            and mod_reach < min_modules
-        ):
+        if not is_zombie and not has_sprawl and mod_reach < min_modules:
             continue
         reachable_eps = active_boundary.reachable_entrypoints_by_concept.get(cluster.concept_id, ())
         has_typed_shell = any(sh.shell_kind == "typed" for sh in cluster.shells)
@@ -509,23 +453,13 @@ def score_concepts(
             consumer_count=c_count,
             entrypoint_reach=len(reachable_eps),
         )
-        kept.append(
-            (
-                cluster,
-                is_ref_zombie,
-                is_island_zombie,
-                is_dead_carrier,
-                reachable_eps,
-                metrics,
-            )
-        )
+        kept.append((cluster, is_ref_zombie, is_island_zombie, reachable_eps, metrics))
 
     scored: list[DataConcept] = []
     for (
         cluster,
         is_ref_zombie,
         is_island_zombie,
-        is_dead_carrier,
         reachable_eps,
         metrics,
     ) in kept:
@@ -535,7 +469,6 @@ def score_concepts(
             cluster,
             is_ref_zombie=is_ref_zombie,
             is_island_zombie=is_island_zombie,
-            is_dead_carrier=is_dead_carrier,
             island_note=active_boundary.island_note,
         )
         raw_zombie = zombie_tag is not None
@@ -752,6 +685,6 @@ def score_concepts(
         summary=summary,
         entrypoints=entrypoint_summaries,
         config_ingress=active_boundary.config_ingress,
-        health=compute_health_summary(scored),
+        health=compute_health_summary(scored, module_count=stats.module_count),
         component_mode=component_mode,
     )

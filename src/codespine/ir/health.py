@@ -37,10 +37,12 @@ class HealthSummary:
     normal_count: int = 0
     zombie_count: int = 0
     suppressed_count: int = 0
+    debt_per_module: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return {
             "representation_debt": self.representation_debt,
+            "debt_per_module": self.debt_per_module,
             "weighted_mean_friction": self.weighted_mean_friction,
             "hotspot_count": self.hotspot_count,
             "local_friction_count": self.local_friction_count,
@@ -77,10 +79,17 @@ class HealthSummary:
             suppressed_count=expect_nonneg_int(
                 data.get("suppressed_count", 0), "HealthSummary.suppressed_count"
             ),
+            debt_per_module=expect_float(
+                data.get("debt_per_module", 0.0), "HealthSummary.debt_per_module"
+            ),
         )
 
 
-def compute_health_summary(concepts: Sequence[ConceptHealthView]) -> HealthSummary:
+def compute_health_summary(
+    concepts: Sequence[ConceptHealthView],
+    *,
+    module_count: int = 0,
+) -> HealthSummary:
     """Compute HealthSummary deterministically from scored DataConcepts."""
 
     active = [c for c in concepts if c.zone != "zombie"]
@@ -88,6 +97,7 @@ def compute_health_summary(concepts: Sequence[ConceptHealthView]) -> HealthSumma
         sum(float(c.friction_score) * float(c.spine_score) / 100.0 for c in active),
         2,
     )
+    debt_per_module = round(representation_debt / module_count, 2) if module_count > 0 else 0.0
     if active:
         total_weight = sum(max(1.0, float(c.spine_score)) for c in active)
         weighted_sum = sum(float(c.friction_score) * max(1.0, float(c.spine_score)) for c in active)
@@ -111,4 +121,5 @@ def compute_health_summary(concepts: Sequence[ConceptHealthView]) -> HealthSumma
         normal_count=normal_count,
         zombie_count=zombie_count,
         suppressed_count=suppressed_count,
+        debt_per_module=debt_per_module,
     )

@@ -62,6 +62,9 @@ from codespine.ir._primitives import (
     SERIALIZATION_METHOD_NAMES as SERIALIZATION_METHOD_NAMES,
 )
 from codespine.ir._primitives import (
+    SERIALIZATION_SERIALIZE_METHODS as SERIALIZATION_SERIALIZE_METHODS,
+)
+from codespine.ir._primitives import (
     expect_bool as _expect_bool,
 )
 from codespine.ir._primitives import (

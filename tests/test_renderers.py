@@ -1579,6 +1579,7 @@ def test_markdown_renderer_sections_and_budget_control() -> None:
     assert "Excluded Non-Data Types | 5" in md_full
     assert "| Entrypoints | 1 |" in md_full
     assert "| Config Inputs | 1 |" in md_full
+    assert "| Debt per Module |" in md_full
     assert "## Entrypoints & Config Ingress" in md_full
     assert "Entrypoint Reach" in md_full
     assert "Local Friction | 1" in md_full

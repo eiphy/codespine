@@ -359,7 +359,7 @@ def anchor_io(root: Path) -> None:
     Path("configs/write_only.yaml").write_text("k: v", encoding="utf-8")
     with open("configs/open_write.json", "w", encoding="utf-8") as handle:
         handle.write("{}")
-    _ = (root / "configs/read_only.yaml").read_text(encoding="utf-8")
+    _ = yaml.safe_load((root / "configs/read_only.yaml").read_text(encoding="utf-8"))
     _ = json.load(open("configs/open_read.json", "r", encoding="utf-8"))
     raw_ref = "configs/unclassified.yaml"
     _ = raw_ref

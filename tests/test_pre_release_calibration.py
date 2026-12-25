@@ -63,35 +63,35 @@ def read_notify_cfg(p: Path) -> str:
             "pkg/passthrough/producer.py": """
 from pkg.passthrough.bridge import forward_envelope
 
-def emit_order_dict(oid: str) -> str:
-    payload = {"order_key": oid, "venue_code": "X", "notional_usd": "100"}
+def emit_order_table(df):
+    payload = df.select("order_key", "venue_code", "notional_usd")
     return forward_envelope(payload)
 """,
             "pkg/passthrough/bridge.py": """
 from pkg.passthrough.consumer import consume_envelope
 
-def forward_envelope(box: dict[str, str]) -> str:
+def forward_envelope(box):
     alias_box = box
     return consume_envelope(alias_box)
 
-def shared_passthrough_gate(item: dict[str, str]) -> dict[str, str]:
+def shared_passthrough_gate(item):
     return item
 """,
             "pkg/passthrough/consumer.py": """
 from pkg.passthrough.bridge import shared_passthrough_gate
 
-def consume_envelope(env: dict[str, str]) -> str:
-    return env["order_key"] + env["venue_code"] + env["notional_usd"]
+def consume_envelope(env):
+    return env.filter("order_key", "venue_code", "notional_usd")
 
-def branch_alpha() -> str:
-    a = {"alpha_k1": "1", "alpha_k2": "2", "alpha_k3": "3"}
+def branch_alpha(df):
+    a = df.select("alpha_k1", "alpha_k2", "alpha_k3")
     out_a = shared_passthrough_gate(a)
-    return out_a["alpha_k1"]
+    return out_a.filter("alpha_k1")
 
-def branch_beta() -> str:
-    b = {"beta_k1": "1", "beta_k2": "2", "beta_k3": "3"}
+def branch_beta(df):
+    b = df.select("beta_k1", "beta_k2", "beta_k3")
     out_b = shared_passthrough_gate(b)
-    return out_b["beta_k1"]
+    return out_b.filter("beta_k1")
 """,
         },
     )
@@ -562,10 +562,9 @@ def exercise_carriers(out_box: dict[str, object]) -> EnvelopeHolder:
     assert task_slot.friction_breakdown.schema_churn == 12.0
     assert task_slot.friction_score == 36.0
 
-    # 4. Closed-world DEAD_CARRIER: only _build_truly_dead is flagged
+    # 4. DEAD_CARRIER is retired for standalone bare-dict mapping carriers.
     dead_carriers = [c for c in report.concepts if "DEAD_CARRIER" in c.pattern_tags]
-    dead_fields = {f for c in dead_carriers for sh in c.shells for f in sh.fields}
-    assert dead_fields == {"truly_dead_a", "truly_dead_b", "truly_dead_c"}
+    assert dead_carriers == []
 
 
 def test_architecture_line_cap_english_purity_and_repo_root_self_scan() -> None:
@@ -746,7 +745,11 @@ def run_c() -> str:
     ret_barriers = detect_return_hub_barriers(facts_he, by_q, by_n, fn_q, fn_n)
     assert "app.cfg.loader.get_raw_app_cfg" not in ret_barriers
     assert "app.orders.model.save_order_flag" not in ret_barriers
-    assert any("CONFIG_SPRAWL" in c.pattern_tags for c in report_he.concepts)
+    assert not any(c.primary_kind == "carrier" for c in report_he.concepts)
+    assert any(
+        ci.key == "configs/app_settings.yaml" and ci.status == "centralized_raw"
+        for ci in report_he.config_ingress
+    )
 
     # 3. Container literal ([d], {"k": d}) and deep subscript (box["a"]["b"] = d) escape
     box_repo = _write_tree(

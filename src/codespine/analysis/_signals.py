@@ -6,15 +6,19 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from codespine.analysis._aliases import build_alias_to_field
 from codespine.analysis._attr_chains import resolve_attr_chain_type
-from codespine.analysis._carriers import WeakCarrierNode, match_carrier_to_typed_root
+from codespine.analysis._carriers import (
+    WeakCarrierNode,
+    has_non_generic_carrier_overlap,
+    match_carrier_to_typed_root,
+)
 from codespine.analysis._models import (
     CARRIER_MIN_KEYS,
     IGNORED_ALIASES,
     ClusterShell,
     ClusterSite,
     UnionFind,
-    jaccard,
     module_component_id,
     module_root_scope,
     resolve_callee_fn,
@@ -23,6 +27,7 @@ from codespine.analysis._models import (
 )
 from codespine.ir.facts import (
     SERIALIZATION_DESERIALIZE_METHODS,
+    SERIALIZATION_SERIALIZE_METHODS,
     CodeFacts,
     FunctionFact,
     ModuleFacts,
@@ -74,9 +79,6 @@ class _ClusterState:
     roundtrip_sites: dict[str, list[ClusterSite]] = field(default_factory=lambda: defaultdict(list))
     private_sites: dict[str, list[ClusterSite]] = field(default_factory=lambda: defaultdict(list))
     unpack_bypass_sites: dict[str, list[ClusterSite]] = field(
-        default_factory=lambda: defaultdict(list)
-    )
-    manual_dict_sites: dict[str, list[ClusterSite]] = field(
         default_factory=lambda: defaultdict(list)
     )
     direct_class_bypass_sites: dict[str, list[ClusterSite]] = field(
@@ -427,38 +429,6 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             if (r := state.var_to_root.get((fn.qualified_name, ka.var_name))) is not None:
                 state.key_sets_by_mod[r][mod.module_id].update(ka.keys)
                 fn_roots.add(r)
-            elif (
-                not mod_is_test
-                and fn.qualified_name not in state.serial_fn_qnames
-                and len(ka.keys) >= CARRIER_MIN_KEYS
-                and ka.carrier_kind == "mapping"
-            ):
-                ka_set = set(ka.keys)
-                for root, shells in state.groups.items():
-                    if (
-                        ctor_root == root
-                        or mod_bound in state.shell_bounds_map[root]
-                        or any(fn.qualified_name.startswith(f"{sh.identifier}.") for sh in shells)
-                    ):
-                        continue
-                    if any(
-                        sh.type_fact is not None
-                        and sh.type_fact.role == "data"
-                        and not sh.type_fact.is_private
-                        and len(set(sh.fields) & ka_set) >= CARRIER_MIN_KEYS
-                        and len((set(sh.fields) & ka_set) - state.generic_fields) >= 2
-                        and jaccard(set(sh.fields), ka_set) >= 0.5
-                        for sh in shells
-                    ):
-                        state.manual_dict_sites[root].append(
-                            ClusterSite(
-                                mod.file_path,
-                                ka.line,
-                                ka.var_name,
-                                "constructor_bypass",
-                                f"Manual mapping `{ka.var_name}` mirrors model fields",
-                            )
-                        )
 
         kw_passthrough_param = (
             fn.params[-1].name
@@ -477,7 +447,10 @@ def _collect_function_signals(state: _ClusterState, mod: ModuleFacts) -> None:
         )
         explicit_mappings = _explicit_mapping_vars(fn)
         for rt in fn.roundtrips:
-            if rt.via in SERIALIZATION_DESERIALIZE_METHODS:
+            if (
+                rt.via in SERIALIZATION_DESERIALIZE_METHODS
+                or rt.via in SERIALIZATION_SERIALIZE_METHODS
+            ):
                 continue
             if rt.via == "**unpack" and (
                 fn.is_constructor_for
@@ -566,30 +539,202 @@ class _MergedCarrierInfo:
     write_sites: list[tuple[str, int, str, set[str]]] = field(default_factory=list)
 
 
+def _build_carrier_derivation_indices(
+    state: _ClusterState,
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    fn_typed_roots: dict[str, set[str]] = defaultdict(set)
+    for (fn_qname, _var_name), root in state.var_to_root.items():
+        fn_typed_roots[fn_qname].add(root)
+
+    fn_constructed_roots: dict[str, set[str]] = defaultdict(set)
+    for fn_qname, roots in state.fn_ret_roots.items():
+        fn_constructed_roots[fn_qname].update(roots)
+
+    for mod in state.mod_by_id.values():
+        for fn in mod.functions:
+            constructed = fn_constructed_roots[fn.qualified_name]
+            for edge in fn.assignments:
+                if edge.kind == "assign" and edge.source in state.by_qname:
+                    constructed.add(state.uf.find(edge.source))
+            for call in fn.calls:
+                if (sh_id := state.to_shell_id(call.callee, mod)) is not None:
+                    constructed.add(state.uf.find(sh_id))
+                    continue
+                target = resolve_callee_fn(
+                    call.callee,
+                    caller_mod=mod,
+                    fn_by_qname=state.fn_by_qname,
+                    fn_by_name=state.fn_by_name,
+                    reexports=state.reexports,
+                )
+                if target and target[1].is_constructor_for:
+                    if (r := state.to_root(target[1].is_constructor_for, target[0])) is not None:
+                        constructed.add(r)
+    return fn_typed_roots, fn_constructed_roots
+
+
+def _member_has_serialization_export(
+    state: _ClusterState,
+    member: WeakCarrierNode,
+    root: str,
+    fn_constructed_roots: Mapping[str, set[str]],
+) -> bool:
+    if root in fn_constructed_roots.get(member.fn.qualified_name, ()):
+        return False
+    return any(
+        rt.source_kind == "record"
+        and rt.target_kind == "mapping"
+        and rt.via in SERIALIZATION_SERIALIZE_METHODS
+        and state.var_to_root.get((member.fn.qualified_name, rt.source_var)) == root
+        and (not rt.target_var or rt.target_var in member.var_names)
+        for rt in member.fn.roundtrips
+    )
+
+
+def _is_derived_mapping_group(
+    state: _ClusterState,
+    c_group: list[WeakCarrierNode],
+    root: str,
+    fn_typed_roots: Mapping[str, set[str]],
+    fn_constructed_roots: Mapping[str, set[str]],
+) -> bool:
+    ext_writers = [
+        m for m in c_group if m.written_keys and _is_external_carrier_member(state, m, root)
+    ]
+    if not ext_writers:
+        return any(
+            _member_has_serialization_export(state, m, root, fn_constructed_roots) for m in c_group
+        )
+    return all(
+        _member_has_serialization_export(state, m, root, fn_constructed_roots)
+        or (
+            root in fn_typed_roots.get(m.fn.qualified_name, ())
+            and root not in fn_constructed_roots.get(m.fn.qualified_name, ())
+        )
+        for m in ext_writers
+    )
+
+
+def _find_unique_derived_mapping_root(
+    state: _ClusterState,
+    c_group: list[WeakCarrierNode],
+    group_keys: set[str],
+    fn_typed_roots: Mapping[str, set[str]],
+    fn_constructed_roots: Mapping[str, set[str]],
+    public_roots: Mapping[str, tuple[set[str], dict[str, str]]],
+) -> str | None:
+    candidates: set[str] = set()
+    for m in c_group:
+        for rt in m.fn.roundtrips:
+            root = state.var_to_root.get((m.fn.qualified_name, rt.source_var))
+            if (
+                root in public_roots
+                and _member_has_serialization_export(state, m, root, fn_constructed_roots)
+                and (
+                    not group_keys
+                    or has_non_generic_carrier_overlap(
+                        group_keys, *public_roots[root], state.generic_fields
+                    )
+                )
+            ):
+                candidates.add(root)
+    writer_roots = {
+        r
+        for m in c_group
+        if m.written_keys
+        for r in fn_typed_roots.get(m.fn.qualified_name, ())
+        if r in public_roots and r not in candidates
+    }
+    for root in writer_roots:
+        if _is_derived_mapping_group(
+            state, c_group, root, fn_typed_roots, fn_constructed_roots
+        ) and has_non_generic_carrier_overlap(
+            group_keys, *public_roots[root], state.generic_fields
+        ):
+            candidates.add(root)
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+def _record_carrier_member_reach(
+    state: _ClusterState, m: WeakCarrierNode, target_root: str, *, add_consumer: bool
+) -> None:
+    state.touched_scopes[target_root].add(module_root_scope(m.mod))
+    state.touched_comps[target_root].add(module_component_id(m.mod))
+    state.touched_mods[target_root].add(m.mod.module_id)
+    state.touched_pkgs[target_root].add(m.mod.package_id)
+    state.touched_funcs[target_root].add(m.fn.qualified_name)
+    if add_consumer:
+        state.consumers[target_root].add(m.fn.qualified_name)
+    for vn in m.var_names:
+        if vn not in IGNORED_ALIASES:
+            state.alias_counts[target_root][vn] += 1
+    for pair, site in m.renames:
+        state.carrier_rename_pairs[target_root].append(pair)
+        state.carrier_rename_sites[target_root].append(site)
+    if (
+        not state.mod_is_test_map[m.mod.module_id]
+        and m.mod.module_id not in state.shell_mods_map[target_root]
+    ):
+        state.cross_file_refs[target_root].add((m.mod.module_id, m.line))
+        state.boundary_edges[target_root] += 1
+
+
 def _merge_matched_carriers(
     state: _ClusterState, carrier_groups: list[list[WeakCarrierNode]]
 ) -> tuple[list[list[WeakCarrierNode]], dict[str, _MergedCarrierInfo], dict[tuple[str, str], str]]:
     unmerged: list[list[WeakCarrierNode]] = []
     merged_info: dict[str, _MergedCarrierInfo] = defaultdict(_MergedCarrierInfo)
     merged_carrier_vars: dict[tuple[str, str], str] = {}
+    fn_typed_roots, fn_constructed_roots = _build_carrier_derivation_indices(state)
+    public_roots: dict[str, tuple[set[str], dict[str, str]]] = {}
+    for root, shells in state.groups.items():
+        pub_fields = {
+            f
+            for sh in shells
+            if sh.shell_kind == "typed"
+            and sh.type_fact
+            and sh.type_fact.role == "data"
+            and not sh.type_fact.is_private
+            for f in sh.fields
+        }
+        if pub_fields:
+            public_roots[root] = (pub_fields, build_alias_to_field(shells))
     for c_group in carrier_groups:
+        carrier_kind = next(
+            (m.carrier_kind for m in c_group if m.carrier_kind != "unknown"), "mapping"
+        )
+        is_mapping = carrier_kind != "table"
         group_keys = set().union(*(m.keys for m in c_group))
         matched_root = match_carrier_to_typed_root(group_keys, state.groups, state.generic_fields)
         if matched_root is None:
+            if is_mapping:
+                derived_root = _find_unique_derived_mapping_root(
+                    state, c_group, group_keys, fn_typed_roots, fn_constructed_roots, public_roots
+                )
+                if derived_root is not None:
+                    for m in c_group:
+                        _record_carrier_member_reach(state, m, derived_root, add_consumer=True)
+                    continue
             unmerged.append(c_group)
             continue
         if not any(_is_external_carrier_member(state, m, matched_root) for m in c_group):
             for m in c_group:
-                for pair, site in m.renames:
-                    state.carrier_rename_pairs[matched_root].append(pair)
-                    state.carrier_rename_sites[matched_root].append(site)
+                if is_mapping:
+                    _record_carrier_member_reach(state, m, matched_root, add_consumer=True)
+                else:
+                    for pair, site in m.renames:
+                        state.carrier_rename_pairs[matched_root].append(pair)
+                        state.carrier_rename_sites[matched_root].append(site)
+            continue
+        if is_mapping and _is_derived_mapping_group(
+            state, c_group, matched_root, fn_typed_roots, fn_constructed_roots
+        ):
+            for m in c_group:
+                _record_carrier_member_reach(state, m, matched_root, add_consumer=True)
             continue
         state.carrier_merged_roots.add(matched_root)
         info = merged_info[matched_root]
         rep = c_group[0]
-        carrier_kind = next(
-            (m.carrier_kind for m in c_group if m.carrier_kind != "unknown"), "mapping"
-        )
         shell_mods = tuple(sorted({m.mod.module_id for m in c_group}))
         non_test_refs = {
             (m.mod.module_id, m.line) for m in c_group if not state.mod_is_test_map[m.mod.module_id]
@@ -617,11 +762,7 @@ def _merge_matched_carriers(
                 state.shell_cross_refs[c_shell.identifier].add((m.mod.module_id, m.line))
             for vn in m.var_names:
                 merged_carrier_vars[(m.fn.qualified_name, vn)] = c_shell.identifier
-            state.touched_scopes[matched_root].add(module_root_scope(m.mod))
-            state.touched_comps[matched_root].add(module_component_id(m.mod))
-            state.touched_mods[matched_root].add(m.mod.module_id)
-            state.touched_pkgs[matched_root].add(m.mod.package_id)
-            state.touched_funcs[matched_root].add(m.fn.qualified_name)
+            _record_carrier_member_reach(state, m, matched_root, add_consumer=False)
             if m.written_keys:
                 state.producers[matched_root].add(m.fn.qualified_name)
                 info.written_keys.update(m.written_keys)
@@ -631,23 +772,8 @@ def _merge_matched_carriers(
             if m.read_keys or not m.written_keys:
                 state.consumers[matched_root].add(m.fn.qualified_name)
                 info.read_keys.update(m.read_keys)
-            if m.has_dynamic_key:
-                info.has_dynamic_key = True
-            if m.is_serialized_sink:
-                info.is_serialized_sink = True
-            if m.read_unknown:
-                info.read_unknown = True
+            info.has_dynamic_key = info.has_dynamic_key or m.has_dynamic_key
+            info.is_serialized_sink = info.is_serialized_sink or m.is_serialized_sink
+            info.read_unknown = info.read_unknown or m.read_unknown
             state.key_sets_by_mod[matched_root][m.mod.module_id].update(m.keys)
-            for vn in m.var_names:
-                if vn not in IGNORED_ALIASES:
-                    state.alias_counts[matched_root][vn] += 1
-            for pair, site in m.renames:
-                state.carrier_rename_pairs[matched_root].append(pair)
-                state.carrier_rename_sites[matched_root].append(site)
-            if (
-                not state.mod_is_test_map[m.mod.module_id]
-                and m.mod.module_id not in state.shell_mods_map[matched_root]
-            ):
-                state.cross_file_refs[matched_root].add((m.mod.module_id, m.line))
-                state.boundary_edges[matched_root] += 1
     return unmerged, merged_info, merged_carrier_vars

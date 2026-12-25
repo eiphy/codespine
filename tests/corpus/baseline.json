@@ -839,35 +839,84 @@
     },
     {
       "allow_parse_errors": false,
-      "bound_outcomes": [],
-      "case_id": "pair_dead_carrier_tp_fp",
+      "bound_outcomes": [
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_hotspots <= 0",
+          "status": "active",
+          "target": "max_hotspots"
+        },
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_zombies <= 0",
+          "status": "active",
+          "target": "max_zombies"
+        }
+      ],
+      "case_id": "pair_crystallized_env_and_bare_io_fp",
       "category": "rule_pair",
-      "concept_count": 2,
+      "concept_count": 1,
       "parse_error_count": 0,
       "tag_outcomes": [
         {
-          "actual": "present",
-          "assertion_kind": "tag",
-          "case_id": "pair_dead_carrier_tp_fp",
-          "concept": "build_dead_stats",
-          "expect": "present",
-          "match_by": "shell_name",
-          "passed": true,
-          "rationale": "Dict keys hits/misses/ratio are written and passed across modules with zero reads.",
-          "status": "active",
-          "target": "DEAD_CARRIER"
-        },
-        {
           "actual": "absent",
           "assertion_kind": "tag",
-          "case_id": "pair_dead_carrier_tp_fp",
-          "concept": "build_live_manifest",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "RuntimeProfile",
           "expect": "absent",
           "match_by": "shell_name",
           "passed": true,
-          "rationale": "Consumer iterates artifacts.items(), marking the carrier read_unknown rather than dead.",
+          "rationale": "Single non-config module crystallizing >= 3 env vars into RuntimeProfile must not trigger CONFIG_SPRAWL.",
           "status": "active",
-          "target": "DEAD_CARRIER"
+          "target": "CONFIG_SPRAWL"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "RUNTIME_HOST",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Crystallized env var in a single loader module must remain healthy.",
+          "status": "active",
+          "target": "CONFIG_SPRAWL"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "configs/policy.toml",
+          "expect": "absent",
+          "match_by": "canonical_name",
+          "passed": true,
+          "rationale": "Bare read_bytes() / read_text() calls for hashing without structured parsing must not trigger CROSS_BOUNDARY_REPARSE.",
+          "status": "active",
+          "target": "CROSS_BOUNDARY_REPARSE"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "pair_crystallized_env_and_bare_io_fp",
+          "concept": "configs/pipeline_spec.yaml",
+          "expect": "absent",
+          "match_by": "canonical_name",
+          "passed": true,
+          "rationale": "Bare read_text() delegated to shared parse_named_yaml loader must deduplicate to one parse point.",
+          "status": "active",
+          "target": "CROSS_BOUNDARY_REPARSE"
         }
       ],
       "zone_counts": {
@@ -875,7 +924,49 @@
         "local_friction": 0,
         "normal": 1,
         "refactor_hotspot": 0,
-        "zombie": 1
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [],
+      "case_id": "pair_derived_mapping_presenter_tp_fp",
+      "category": "rule_pair",
+      "concept_count": 2,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "pair_derived_mapping_presenter_tp_fp",
+          "concept": "Invoice",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "present_invoice accepts Invoice and derives a dict without reconstructing Invoice.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        },
+        {
+          "actual": "present",
+          "assertion_kind": "tag",
+          "case_id": "pair_derived_mapping_presenter_tp_fp",
+          "concept": "Receipt",
+          "expect": "present",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "build_receipt_dict hand-assembles an isomorphic dict without referencing Receipt.",
+          "status": "active",
+          "target": "PARALLEL_SHADOWS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
+        "refactor_hotspot": 1,
+        "zombie": 0
       },
       "zone_outcomes": []
     },
@@ -984,40 +1075,28 @@
     {
       "allow_parse_errors": false,
       "bound_outcomes": [],
-      "case_id": "pair_trivial_carrier_tp_fp",
+      "case_id": "pair_toml_reparse_tp",
       "category": "rule_pair",
-      "concept_count": 2,
+      "concept_count": 1,
       "parse_error_count": 0,
       "tag_outcomes": [
         {
           "actual": "present",
           "assertion_kind": "tag",
-          "case_id": "pair_trivial_carrier_tp_fp",
-          "concept": "wrap_handle",
+          "case_id": "pair_toml_reparse_tp",
+          "concept": "configs/service_limits.toml",
           "expect": "present",
-          "match_by": "shell_name",
+          "match_by": "canonical_name",
           "passed": true,
-          "rationale": "Single-key mapping carrier['handle'] crosses three functions across two modules.",
+          "rationale": "Both billing and quota components independently parse configs/service_limits.toml via tomllib/tomli.",
           "status": "active",
-          "target": "TRIVIAL_CARRIER"
-        },
-        {
-          "actual": "absent",
-          "assertion_kind": "tag",
-          "case_id": "pair_trivial_carrier_tp_fp",
-          "concept": "RichPayload",
-          "expect": "absent",
-          "match_by": "shell_name",
-          "passed": true,
-          "rationale": "Typed multi-field dataclass is not a trivial single-key wrapper carrier.",
-          "status": "active",
-          "target": "TRIVIAL_CARRIER"
+          "target": "CROSS_BOUNDARY_REPARSE"
         }
       ],
       "zone_counts": {
         "healthy_spine": 0,
-        "local_friction": 0,
-        "normal": 2,
+        "local_friction": 1,
+        "normal": 0,
         "refactor_hotspot": 0,
         "zombie": 0
       },
@@ -1151,6 +1230,97 @@
         "healthy_spine": 0,
         "local_friction": 0,
         "normal": 2,
+        "refactor_hotspot": 0,
+        "zombie": 0
+      },
+      "zone_outcomes": []
+    },
+    {
+      "allow_parse_errors": false,
+      "bound_outcomes": [
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_hotspots <= 0",
+          "status": "active",
+          "target": "max_hotspots"
+        },
+        {
+          "actual": "0",
+          "assertion_kind": "summary_bound",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "*",
+          "expect": "<=0",
+          "match_by": "summary",
+          "passed": true,
+          "rationale": "Expected max_zombies <= 0",
+          "status": "active",
+          "target": "max_zombies"
+        }
+      ],
+      "case_id": "unowned_mapping_carrier_absent",
+      "category": "rule_pair",
+      "concept_count": 1,
+      "parse_error_count": 0,
+      "tag_outcomes": [
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "emit_alpha",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Generic envelope dict sharing only stop-word keys never forms a standalone carrier.",
+          "status": "active",
+          "target": "SCHEMA_CHURN"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "wrap_token",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Single-key dict wrapper never promotes to a standalone TRIVIAL_CARRIER.",
+          "status": "active",
+          "target": "TRIVIAL_CARRIER"
+        },
+        {
+          "actual": "concept_missing",
+          "assertion_kind": "tag",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "emit_write_only",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Write-only bare dict never promotes to a DEAD_CARRIER zombie.",
+          "status": "active",
+          "target": "DEAD_CARRIER"
+        },
+        {
+          "actual": "absent",
+          "assertion_kind": "tag",
+          "case_id": "unowned_mapping_carrier_absent",
+          "concept": "DispatchJob",
+          "expect": "absent",
+          "match_by": "shell_name",
+          "passed": true,
+          "rationale": "Manual dict literal overlapping DispatchJob fields never triggers CONSTRUCTOR_BYPASS.",
+          "status": "active",
+          "target": "CONSTRUCTOR_BYPASS"
+        }
+      ],
+      "zone_counts": {
+        "healthy_spine": 0,
+        "local_friction": 0,
+        "normal": 1,
         "refactor_hotspot": 0,
         "zombie": 0
       },
@@ -1315,18 +1485,18 @@
       "recall_active": 1.0,
       "recall_total": 1.0,
       "tag": "CROSS_BOUNDARY_REPARSE",
-      "tp": 1
+      "tp": 2
     },
     {
-      "f1_active": 1.0,
+      "f1_active": null,
       "fn_active": 0,
       "fn_known_gap": 0,
       "fp": 0,
-      "precision": 1.0,
-      "recall_active": 1.0,
-      "recall_total": 1.0,
+      "precision": null,
+      "recall_active": null,
+      "recall_total": null,
       "tag": "DEAD_CARRIER",
-      "tp": 1
+      "tp": 0
     },
     {
       "f1_active": 1.0,
@@ -1348,7 +1518,7 @@
       "recall_active": 1.0,
       "recall_total": 1.0,
       "tag": "PARALLEL_SHADOWS",
-      "tp": 8
+      "tp": 9
     },
     {
       "f1_active": 1.0,
@@ -1373,15 +1543,15 @@
       "tp": 2
     },
     {
-      "f1_active": 1.0,
+      "f1_active": null,
       "fn_active": 0,
       "fn_known_gap": 0,
       "fp": 0,
-      "precision": 1.0,
-      "recall_active": 1.0,
-      "recall_total": 1.0,
+      "precision": null,
+      "recall_active": null,
+      "recall_total": null,
       "tag": "TRIVIAL_CARRIER",
-      "tp": 1
+      "tp": 0
     },
     {
       "f1_active": 1.0,
@@ -1484,7 +1654,7 @@
   ],
   "totals": {
     "active_failures": 0,
-    "case_count": 27,
+    "case_count": 29,
     "fn_active": 0,
     "fn_known_gap": 0,
     "fp": 0,

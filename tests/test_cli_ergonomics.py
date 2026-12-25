@@ -601,6 +601,7 @@ def convert_order(ord_obj: Order) -> OrderWireDto:
     )
     overview_with_hotspot = ShowMarkdownRenderer().render(synthetic)
     assert "Refactor Hotspots (1)" in overview_with_hotspot
+    assert "debt_per_module=" in overview_with_hotspot
     assert "HotOrder" in overview_with_hotspot
     assert "SCATTERED_KEY" in overview_with_hotspot
     assert "scattered" in overview_with_hotspot
@@ -677,7 +678,7 @@ def test_cli_version_flag_matches_package_version(
 ) -> None:
     import codespine
 
-    assert codespine.__version__ == "0.1.4"
+    assert codespine.__version__ == "0.1.5"
     for flag in ("--version", "-V"):
         rc = main([flag])
         assert rc == 0

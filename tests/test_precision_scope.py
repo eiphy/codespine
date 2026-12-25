@@ -68,12 +68,9 @@ def consume(stats) -> None:
     return None
 """
     report = _report(_write_tree(tmp_path / "repo", files))
-    # False positive gone: the consumer reads the dict dynamically, so no DEAD_CARRIER.
-    for concept in _carriers_with(report, "basket"):
-        assert "DEAD_CARRIER" not in concept.pattern_tags
-    # True positive kept: a dict handed to a consumer that never reads it is still dead.
-    dead = _carriers_with(report, "misses")
-    assert dead and "DEAD_CARRIER" in dead[0].pattern_tags
+    # Standalone bare-dict carriers and DEAD_CARRIER are retired.
+    assert not any("DEAD_CARRIER" in c.pattern_tags for c in report.concepts)
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
 
 
 def test_a5_whole_carrier_pass_suppresses_write_only_bloat(tmp_path: Path) -> None:
@@ -97,13 +94,9 @@ def use_row() -> int:
 
     fp = _report(_write_tree(tmp_path / "fp", tree("    print(sorted(row))")))
     tp = _report(_write_tree(tmp_path / "tp", tree("    first += 1")))
-    fp_carrier = _carriers_with(fp, "beta")
-    tp_carrier = _carriers_with(tp, "beta")
-    # False positive gone: the dict is handed over whole, so its read state is unknown.
-    assert fp_carrier and fp_carrier[0].field_usage.write_only_keys == ()
-    assert "COHESION_BLOAT" not in fp_carrier[0].pattern_tags
-    # True positive kept: keys never read anywhere are still write-only.
-    assert tp_carrier and tp_carrier[0].field_usage.write_only_keys == ("beta", "delta", "gamma")
+    # Standalone bare-dict mapping carriers are no longer emitted.
+    assert _carriers_with(fp, "beta") == []
+    assert _carriers_with(tp, "beta") == []
 
 
 def test_a7a_vendored_package_copy_is_skipped_but_subprojects_are_kept(tmp_path: Path) -> None:

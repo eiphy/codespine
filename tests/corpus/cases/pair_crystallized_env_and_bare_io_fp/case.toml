@@ -1,0 +1,42 @@
+id = "pair_crystallized_env_and_bare_io_fp"
+title = "Crystallized non-config env loader, bare text I/O, and shared YAML loader guards"
+category = "rule_pair"
+description = "Single non-config module crystallizing env vars into a dataclass, bare text hashing, and bare read followed by a shared named loader must not trigger CONFIG_SPRAWL or CROSS_BOUNDARY_REPARSE."
+inspired_by = "CONFIG_SPRAWL crystallization priority and CROSS_BOUNDARY_REPARSE structured evidence"
+min_modules = 1
+
+[summary_bounds]
+max_hotspots = 0
+max_zombies = 0
+
+[[tag_assertions]]
+concept = "RuntimeProfile"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "absent"
+status = "active"
+rationale = "Single non-config module crystallizing >= 3 env vars into RuntimeProfile must not trigger CONFIG_SPRAWL."
+
+[[tag_assertions]]
+concept = "RUNTIME_HOST"
+match_by = "shell_name"
+tag = "CONFIG_SPRAWL"
+expect = "absent"
+status = "active"
+rationale = "Crystallized env var in a single loader module must remain healthy."
+
+[[tag_assertions]]
+concept = "configs/policy.toml"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "absent"
+status = "active"
+rationale = "Bare read_bytes() / read_text() calls for hashing without structured parsing must not trigger CROSS_BOUNDARY_REPARSE."
+
+[[tag_assertions]]
+concept = "configs/pipeline_spec.yaml"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "absent"
+status = "active"
+rationale = "Bare read_text() delegated to shared parse_named_yaml loader must deduplicate to one parse point."

@@ -209,7 +209,7 @@ def c2_to_c3(x: CycleTwo) -> CycleThree:
 def c3_to_c1(x: CycleThree) -> CycleOne:
     return CycleOne(x.cyc_id, x.route, x.epoch, x.score)
 """,
-        # 4. Typed <-> Carrier bidirectional conversion
+        # 4. Typed -> derived mapping presenter (known split-function limitation: no carrier shell)
         "tc_pkg/ledger.py": """
 from dataclasses import dataclass
 
@@ -335,14 +335,12 @@ def test_shadow(s: ShadowOrder) -> str:
     assert cyc_c.shell_flow_pattern == "bidirectional"
 
     tc_c = next(c for c in report.concepts if any(s.name == "LedgerEntry" for s in c.shells))
-    assert {s.shell_kind for s in tc_c.shells} == {"typed", "carrier"}
-    assert tc_c.shell_flow_pattern == "bidirectional"
-    assert len(tc_c.shell_flows) == 1
-    assert tc_c.shell_flows[0].direction == "bidirectional"
+    assert {s.shell_kind for s in tc_c.shells} == {"typed"}
+    assert "PARALLEL_SHADOWS" not in tc_c.pattern_tags
     assert {
         "tc_bridge.adapter.entry_to_carrier",
         "tc_bridge.adapter.carrier_to_entry",
-    } <= set(tc_c.shell_flows[0].via_symbols)
+    } <= set(tc_c.consumers)
 
     dup_c = next(
         c for c in report.concepts if {s.name for s in c.shells} == {"DupThing", "DupThingShadow"}
@@ -832,19 +830,21 @@ class RunSpec:
     mode: str
 """,
         "cfg_bind_a/loader.py": """
+import yaml
 from pathlib import Path
 from cfg_pkg.model import RunSpec
 
 def load_run_a() -> RunSpec:
-    raw = Path("configs/run_spec.yaml").read_text()
+    raw = str(yaml.safe_load(Path("configs/run_spec.yaml").read_text()))
     return RunSpec(endpoint=raw, timeout=1, retries=1, mode="a")
 """,
         "cfg_bind_b/loader.py": """
+import yaml
 from pathlib import Path
 from cfg_pkg.model import RunSpec
 
 def load_run_b() -> RunSpec:
-    raw = Path("configs/run_spec.yaml").read_text()
+    raw = str(yaml.safe_load(Path("configs/run_spec.yaml").read_text()))
     return RunSpec(endpoint=raw, timeout=2, retries=2, mode="b")
 """,
         "carrier_ext/bridge.py": """
@@ -862,30 +862,32 @@ def relay_run_dict() -> str:
     bag = {"endpoint": "e", "timeout": 4, "retries": 2, "mode": "d"}
     return read_run_dict(bag)
 """,
-        # 2. Standalone carrier -> carrier unidirectional flow across modules
+        # 2. Standalone table carrier -> carrier unidirectional flow across modules
         "flow_a/prod.py": """
 from flow_b.cons import finish_bag
 
-def start_bag(x: str) -> str:
-    bag = {"alpha_k": x, "beta_k": 1, "gamma_k": True}
-    return finish_bag(bag)
+def start_bag(df) -> None:
+    bag = df.select("alpha_k", "beta_k", "gamma_k")
+    finish_bag(bag)
 """,
         "flow_b/cons.py": """
-def finish_bag(item: dict[str, object]) -> str:
-    return str(item["alpha_k"]) + str(item["beta_k"]) + str(item["gamma_k"])
+def finish_bag(item):
+    return item.filter("alpha_k", "beta_k", "gamma_k")
 """,
         # 3. Standalone anchor (unmatched by any typed model)
         "anc_a/read_a.py": """
+import yaml
 from pathlib import Path
 
-def read_anc_a() -> str:
-    return Path("configs/shared_only.yaml").read_text()
+def read_anc_a() -> dict:
+    return yaml.safe_load(Path("configs/shared_only.yaml").read_text())
 """,
         "anc_b/read_b.py": """
+import yaml
 from pathlib import Path
 
-def read_anc_b() -> str:
-    return Path("configs/shared_only.yaml").read_text()
+def read_anc_b() -> dict:
+    return yaml.safe_load(Path("configs/shared_only.yaml").read_text())
 """,
         # 4. entrypoints.py extra_clusters sprawl anchor + test file excluded from ref_count
         "svc_one/use_env.py": """
@@ -902,10 +904,11 @@ def get_two() -> str:
 """,
         "tests/test_excluded_anchor.py": """
 import os
+import yaml
 from pathlib import Path
 
 def test_env_and_anchor() -> str:
-    _ = Path("configs/shared_only.yaml").read_text()
+    _ = yaml.safe_load(Path("configs/shared_only.yaml").read_text())
     return os.getenv("CODESPINE_SPRAWL_KEY", "test")
 """,
     }

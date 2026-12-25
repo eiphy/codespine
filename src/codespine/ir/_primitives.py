@@ -34,6 +34,19 @@ SERIALIZATION_DESERIALIZE_METHODS: frozenset[str] = frozenset(
         "from_payload",
     }
 )
+SERIALIZATION_SERIALIZE_METHODS: frozenset[str] = frozenset(
+    {
+        "to_dict",
+        "to_json",
+        "model_dump",
+        "as_dict",
+        "asdict",
+        "to_mapping",
+        "to_row",
+        "to_payload",
+        "dict",
+    }
+)
 
 
 def is_single_private(name: str) -> bool:

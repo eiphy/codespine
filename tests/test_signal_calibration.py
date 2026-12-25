@@ -94,31 +94,8 @@ def send_{idx}(out: Path, model: DummyModel{idx}) -> None:
     _, report = analyze_paths([src])
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    alpha_cs = [
-        c
-        for c in carriers
-        if "alpha_status" in c.aliases or any("alpha_status" in sh.fields for sh in c.shells)
-    ]
-    beta_cs = [c for c in carriers if any("beta_target" in sh.fields for sh in c.shells)]
-    assert len(alpha_cs) == 1
-    assert len(beta_cs) == 1
-    assert alpha_cs[0].concept_id != beta_cs[0].concept_id
-
-    for c in (alpha_cs[0], beta_cs[0]):
-        assert "DEAD_CARRIER" not in c.pattern_tags
-        assert c.zone != "zombie"
-        assert c.field_usage.write_only_keys == ()
-        assert c.friction_breakdown.cohesion_bloat == 0.0
-    assert alpha_cs[0].field_usage.serialized_only_fields == (
-        "alpha_count",
-        "alpha_elapsed_ms",
-        "alpha_status",
-    )
-    assert beta_cs[0].field_usage.serialized_only_fields == (
-        "beta_ahead",
-        "beta_dirty",
-        "beta_target",
-    )
+    assert carriers == []
+    assert not any("DEAD_CARRIER" in c.pattern_tags for c in report.concepts)
 
 
 def test_serialization_sink_direct_return_traversal_merged_and_dead_negative(
@@ -245,76 +222,8 @@ def emit_partial_payload(uid: str, mode: str) -> None:
     )
     _, report = analyze_paths([src], options=AnalyzeOptions(min_modules=1))
 
-    cli_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("cli_branch" in sh.fields for sh in c.shells)
-    ]
-    assert len(cli_cs) == 1
-    assert "DEAD_CARRIER" not in cli_cs[0].pattern_tags
-    assert cli_cs[0].zone != "zombie"
-    assert cli_cs[0].field_usage.write_only_keys == ()
-    assert cli_cs[0].field_usage.serialized_only_fields == (
-        "cli_Ahead",
-        "cli_branch",
-        "cli_clean",
-    )
-
-    sec_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("sec_head" in sh.fields for sh in c.shells)
-    ]
-    assert len(sec_cs) == 1
-    assert "DEAD_CARRIER" not in sec_cs[0].pattern_tags
-    assert sec_cs[0].zone != "zombie"
-    assert sec_cs[0].field_usage.write_only_keys == ()
-
-    val_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("val_a" in sh.fields for sh in c.shells)
-    ]
-    assert len(val_cs) == 1
-    assert "DEAD_CARRIER" not in val_cs[0].pattern_tags
-    assert val_cs[0].zone != "zombie"
-
-    key_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("key_a" in sh.fields for sh in c.shells)
-    ]
-    assert len(key_cs) == 1
-    assert "DEAD_CARRIER" not in key_cs[0].pattern_tags
-    assert key_cs[0].zone != "zombie"
-
-    fp_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("fp_alpha" in sh.fields for sh in c.shells)
-    ]
-    assert len(fp_cs) == 1
-    assert "DEAD_CARRIER" in fp_cs[0].pattern_tags
-    assert fp_cs[0].zone == "zombie"
-
-    sp_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("s_read1" in sh.fields for sh in c.shells)
-    ]
-    assert len(sp_cs) == 1
-    assert sp_cs[0].field_usage.write_only_keys == ()
-    assert sp_cs[0].field_usage.serialized_only_fields == ("s_only3", "s_only4")
-    assert sp_cs[0].friction_breakdown.cohesion_bloat == 0.0
-
-    dead_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("dead_alpha" in sh.fields for sh in c.shells)
-    ]
-    assert len(dead_cs) == 1
-    assert "DEAD_CARRIER" in dead_cs[0].pattern_tags
-    assert dead_cs[0].zone == "zombie"
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
+    assert not any("DEAD_CARRIER" in c.pattern_tags for c in report.concepts)
 
     rec_cs = [c for c in report.concepts if c.canonical_name == "ExportRecord"]
     assert len(rec_cs) == 1
@@ -453,20 +362,7 @@ def run_bag_check() -> None:
     assert "label" not in tag_c.field_usage.unused_fields
     assert tag_c.field_usage.unused_fields == ("unused_tag",)
 
-    raw_bag_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("raw_a" in sh.fields for sh in c.shells)
-    ]
-    idx_bag_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("first_k" in sh.fields for sh in c.shells)
-    ]
-    assert len(raw_bag_cs) == 1
-    assert len(idx_bag_cs) == 1
-    assert raw_bag_cs[0].concept_id != idx_bag_cs[0].concept_id
-    assert raw_bag_cs[0].canonical_name != "Comment"
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
 
 
 def test_nested_closure_free_var_propagation_and_shadowing(tmp_path: Path) -> None:
@@ -573,13 +469,8 @@ def build_and_check(target: str) -> tuple[bool, bool, bool]:
     assert "endpoint" not in app_cfg.field_usage.unused_fields
     assert app_cfg.field_usage.unused_fields == ("unused_opt",)
 
-    trivial_cs = [c for c in report.concepts if "TRIVIAL_CARRIER" in c.pattern_tags]
-    trivial_keys = {k for c in trivial_cs for sh in c.shells for k in sh.fields}
-    assert "only_flag" in trivial_keys
-    assert "alpha" in trivial_keys
-    for c in trivial_cs:
-        assert not any(sh.name == "check_flag" for sh in c.shells)
-        assert "enabled_services" not in c.aliases
+    assert not any("TRIVIAL_CARRIER" in c.pattern_tags for c in report.concepts)
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
 
 
 def test_legacy_v4_codefacts_roundtrip_backward_compatibility() -> None:
@@ -727,11 +618,5 @@ def submit_job(name: str) -> None:
         },
     )
     _, report = analyze_paths([src])
-    job_cs = [
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("job_id" in sh.fields for sh in c.shells)
-    ]
-    assert len(job_cs) == 1
-    assert "CONFIG_SPRAWL" not in job_cs[0].pattern_tags
-    assert job_cs[0].friction_breakdown.contract_leak == 0.0
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
+    assert not any("CONFIG_SPRAWL" in c.pattern_tags for c in report.concepts)

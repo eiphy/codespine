@@ -672,27 +672,8 @@ def run_all(client: HttpClient, external_fn) -> None:
     assert resp_c.field_usage.unused_fields == ("unread_meta",)
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    dead_carriers = [c for c in carriers if "DEAD_CARRIER" in c.pattern_tags]
-    dead_keys = {k for c in dead_carriers for sh in c.shells for k in sh.fields}
-    assert {"dead_x", "dead_y", "dead_z", "dp_one", "dp_two", "dp_three"} <= dead_keys
-    assert len(dead_carriers) == 2
-
-    alive_keys = {
-        "accept_h",
-        "host_k",
-        "mv_one",
-        "ctx_a",
-        "timeout_p",
-        "schema_type",
-        "state_a",
-    }
-    assert not (alive_keys & dead_keys)
-
-    # Distinct-schema tuple unpack must NOT merge left_d and right_d in UnionFind
-    left_c = next(c for c in carriers if any("left_a" in sh.fields for sh in c.shells))
-    right_c = next(c for c in carriers if any("right_a" in sh.fields for sh in c.shells))
-    assert left_c.concept_id != right_c.concept_id
-    assert not ({"left_a", "right_a"} <= {k for sh in left_c.shells for k in sh.fields})
+    assert carriers == []
+    assert not any("DEAD_CARRIER" in c.pattern_tags for c in report.concepts)
 
 
 def test_unused_fields_advisory_only_and_v4_ir_backward_compat(tmp_path: Path) -> None:
@@ -774,13 +755,8 @@ def r4(g: GodObj) -> str:
     assert "COHESION_BLOAT" in god.pattern_tags
     assert god.friction_breakdown.cohesion_bloat >= 10.0
 
-    wo_c = next(
-        c
-        for c in report.concepts
-        if c.primary_kind == "carrier" and any("c_read" in sh.fields for sh in c.shells)
-    )
-    assert "COHESION_BLOAT" in wo_c.pattern_tags
-    assert wo_c.friction_breakdown.cohesion_bloat >= 6.0
+    # Standalone bare-dict mapping carriers are no longer emitted.
+    assert not any(c.primary_kind == "carrier" for c in report.concepts)
 
     # Legacy v4 CodeFacts without TypeFact.bases or unpack_ret must roundtrip cleanly
     legacy_payload = {

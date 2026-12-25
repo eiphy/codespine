@@ -24,6 +24,7 @@ def format_diff_headline(report: DiffReport, *, prefix: str = "codespine diff") 
     status = "PASS" if report.gate_passed else "FAIL"
     hb = report.health_before
     ha = report.health_after
+    dpm_delta = round(ha.debt_per_module - hb.debt_per_module, 2)
     resolved_suffix = (
         f" ({len(report.resolved_friction_sites)} resolved)"
         if report.resolved_friction_sites
@@ -33,6 +34,8 @@ def format_diff_headline(report: DiffReport, *, prefix: str = "codespine diff") 
         f"{prefix}: {status} | "
         f"debt {hb.representation_debt:.2f} -> {ha.representation_debt:.2f} "
         f"({_format_signed(report.debt_delta)}) | "
+        f"debt/mod {hb.debt_per_module:.2f} -> {ha.debt_per_module:.2f} "
+        f"({_format_signed(dpm_delta)}) | "
         f"hotspots {hb.hotspot_count} -> {ha.hotspot_count} | "
         f"{len(report.new_friction_sites)} new issues{resolved_suffix}"
     )

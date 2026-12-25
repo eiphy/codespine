@@ -1,0 +1,14 @@
+id = "pair_toml_reparse_tp"
+title = "CROSS_BOUNDARY_REPARSE true positive across independent TOML parsers"
+category = "rule_pair"
+description = "Two independent business components parse the same external TOML config with tomllib and tomli."
+inspired_by = "TOML config anchor support in CROSS_BOUNDARY_REPARSE"
+min_modules = 1
+
+[[tag_assertions]]
+concept = "configs/service_limits.toml"
+match_by = "canonical_name"
+tag = "CROSS_BOUNDARY_REPARSE"
+expect = "present"
+status = "active"
+rationale = "Both billing and quota components independently parse configs/service_limits.toml via tomllib/tomli."

@@ -171,7 +171,8 @@ def test_corpus_full_regression_and_no_stale_known_gaps() -> None:
                 covered_tp.add(assertion.tag)
             if assertion.status == "active" and assertion.expect == "absent":
                 covered_fp_guard.add(assertion.tag)
-    assert covered_tp == set(_PATTERN_TAGS)
+    retired_tags = frozenset({"DEAD_CARRIER", "TRIVIAL_CARRIER"})
+    assert covered_tp == set(_PATTERN_TAGS) - retired_tags
     assert covered_fp_guard == set(_PATTERN_TAGS)
 
     report = evaluate_corpus(CORPUS_ROOT)

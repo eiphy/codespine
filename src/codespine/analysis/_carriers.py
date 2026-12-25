@@ -18,6 +18,7 @@ from codespine.analysis._models import (
     CARRIER_MIN_KEYS,
     CARRIER_TYPED_JACCARD_THRESHOLD,
     GENERIC_FIELD_MIN_N_FOR_DF_RATIO,
+    GENERIC_FIELDS_BASELINE,
     IGNORED_ALIASES,
     PARALLEL_MIN_NON_GENERIC_FIELDS,
     ClusterShell,
@@ -116,6 +117,25 @@ class WeakCarrierNode:
     is_escaped_external: bool = False
     write_lines: dict[str, int] = field(default_factory=dict)
     read_unknown: bool = False
+
+
+# Envelope/protocol keys that should not drive weak carrier merges or typed matching.
+_CARRIER_GENERIC_KEYS: frozenset[str] = GENERIC_FIELDS_BASELINE | frozenset(
+    {
+        "schema",
+        "items",
+        "ok",
+        "result",
+        "payload",
+        "records",
+        "entries",
+        "count",
+        "total",
+        "code",
+        "state",
+        "meta",
+    }
+)
 
 
 # Whole-carrier calls that neither read nor forward the carrier contents.
@@ -437,6 +457,7 @@ def extract_boundary_carrier_groups(
             if gk in tbl_weights:
                 idf_weights[gk] = min(idf_weights.get(gk, tbl_weights[gk]), tbl_weights[gk])
 
+    all_generic_keys = set(generic_keys) | _CARRIER_GENERIC_KEYS
     t2_adj: dict[str, set[str]] = defaultdict(set)
     for idx, ra in enumerate(cc_roots):
         ka = cc_keys[ra]
@@ -455,7 +476,7 @@ def extract_boundary_carrier_groups(
             shared = ka & kb
             if (
                 len(shared) >= CARRIER_MIN_KEYS
-                and bool(shared - generic_keys)
+                and len(shared - all_generic_keys) >= PARALLEL_MIN_NON_GENERIC_FIELDS
                 and weighted_jaccard(ka, kb, idf_weights) >= CARRIER_JACCARD_THRESHOLD
             ):
                 t2_adj[ra].add(rb)
@@ -497,6 +518,17 @@ def extract_boundary_carrier_groups(
     return [groups[root] for root in sorted(groups)]
 
 
+def has_non_generic_carrier_overlap(
+    carrier_keys: set[str],
+    root_fields: set[str],
+    alias_map: Mapping[str, str],
+    generic_fields: set[str],
+) -> bool:
+    """Return True if carrier keys share at least one non-generic field with root_fields."""
+    mapped = canonicalize_keys(carrier_keys, alias_map) if alias_map else carrier_keys
+    return bool((mapped & root_fields) - (generic_fields | _CARRIER_GENERIC_KEYS))
+
+
 def match_carrier_to_typed_root(
     carrier_keys: set[str],
     typed_groups: dict[str, list[ClusterShell]],
@@ -504,6 +536,7 @@ def match_carrier_to_typed_root(
 ) -> str | None:
     """Return the best matching public typed data concept root for a carrier key set, or None."""
 
+    all_generic = generic_fields | _CARRIER_GENERIC_KEYS
     best_score: tuple[float, int, str] | None = None
     best_root: str | None = None
     for root in sorted(typed_groups):
@@ -521,7 +554,7 @@ def match_carrier_to_typed_root(
             shared = mapped_keys & tf_fields
             if len(shared) < CARRIER_MIN_KEYS:
                 continue
-            if len(shared - generic_fields) < PARALLEL_MIN_NON_GENERIC_FIELDS:
+            if len(shared - all_generic) < PARALLEL_MIN_NON_GENERIC_FIELDS:
                 continue
             score = jaccard(mapped_keys, tf_fields)
             if score < CARRIER_TYPED_JACCARD_THRESHOLD:
@@ -547,6 +580,9 @@ def build_standalone_carrier_and_anchor_clusters(
         carrier_kind = next(
             (m.carrier_kind for m in members if m.carrier_kind != "unknown"), "mapping"
         )
+        # Bare dict/mapping carriers are subordinate views, not standalone concepts.
+        if carrier_kind != "table":
+            continue
         key_counts: Counter[str] = Counter()
         aliases: Counter[str] = Counter()
         mods: set[str] = set()
@@ -611,33 +647,13 @@ def build_standalone_carrier_and_anchor_clusters(
             )
 
         total_keys = set(key_counts)
-        is_dead_carrier = (
-            not has_dynamic
-            and not is_serialized_sink
-            and not has_escaped
-            and not read_unknown
-            and len(written_keys) >= CARRIER_MIN_KEYS
-            and has_export
-            and len(read_keys) == 0
-        )
-        is_trivial_carrier = (
-            not has_dynamic and carrier_kind != "table" and len(total_keys) == 1 and len(funcs) >= 2
-        )
-        if len(total_keys) < CARRIER_MIN_KEYS and not is_trivial_carrier:
+        if len(total_keys) < CARRIER_MIN_KEYS:
             continue
 
         top_keys = [k for k, _ in sorted(key_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
         cname = f"carrier[{', '.join(top_keys)}]"
-        producers = (
-            tuple(sorted(writer_funcs))
-            if writer_funcs
-            else (() if is_dead_carrier else tuple(sorted(funcs)[:1]))
-        )
-        consumers = (
-            tuple(sorted(reader_funcs))
-            if (reader_funcs or is_dead_carrier)
-            else tuple(sorted(funcs))
-        )
+        producers = tuple(sorted(writer_funcs)) if writer_funcs else tuple(sorted(funcs)[:1])
+        consumers = tuple(sorted(reader_funcs)) if reader_funcs else tuple(sorted(funcs))
         clusters.append(
             ConceptCluster(
                 concept_id=f"carrier:{members[0].key}",
@@ -664,7 +680,6 @@ def build_standalone_carrier_and_anchor_clusters(
                 carrier_is_serialized_sink=is_serialized_sink,
                 carrier_escaped_external=has_escaped,
                 carrier_read_unknown=read_unknown and not is_serialized_sink,
-                is_trivial_carrier=is_trivial_carrier,
             )
         )
 

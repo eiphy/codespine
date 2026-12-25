@@ -376,7 +376,6 @@ def _assemble_typed_cluster(
     if has_ser or has_dom_fac:
         ctor_bypass_sites.extend(state.unpack_bypass_sites[root])
     if factory_dominant:
-        ctor_bypass_sites.extend(state.manual_dict_sites[root])
         ctor_bypass_sites.extend(state.direct_class_bypass_sites[root])
 
     merged_renames = list(

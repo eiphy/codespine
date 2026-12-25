@@ -14,7 +14,6 @@ from codespine.analysis._inheritance import (
 )
 from codespine.analysis._models import (
     COHESION_CARRIER_MIN_KEYS,
-    COHESION_DEAD_MIN_COUNT,
     COHESION_MAX_PAIR_JACCARD,
     COHESION_MAX_READ_RATIO,
     COHESION_MIN_COMPONENTS,
@@ -362,45 +361,14 @@ def _compute_carrier_key_usage(
     read_keys: set[str],
     has_dynamic_key: bool,
     is_serialized_sink: bool = False,
-    write_sites: Sequence[tuple[str, int, str, set[str]]],
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], float, tuple[ClusterSite, ...]]:
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     if has_dynamic_key:
-        return (), (), (), 0.0, ()
+        return (), (), ()
     unread = tuple(sorted(written_keys - read_keys))
     unbacked = tuple(sorted(read_keys - written_keys)) if written_keys else ()
     if is_serialized_sink:
-        return (), unread, unbacked, 0.0, ()
-    write_only = unread
-    if not read_keys or not write_only:
-        return write_only, (), unbacked, 0.0, ()
-
-    if len(write_only) < COHESION_DEAD_MIN_COUNT:
-        return write_only, (), unbacked, 0.0, ()
-
-    dead_ratio = len(write_only) / max(1, len(written_keys))
-    score = round(6.0 + 6.0 * min(1.0, max(0.0, dead_ratio)), 2)
-    wo_set = set(write_only)
-    chosen = next(
-        (
-            ws
-            for ws in sorted(write_sites, key=lambda item: (item[0], item[1], item[2]))
-            if ws[3] & wo_set
-        ),
-        write_sites[0] if write_sites else None,
-    )
-    if chosen is None:
-        return write_only, (), unbacked, score, ()
-    preview = ", ".join(write_only[:8]) + (
-        f" (+{len(write_only) - 8} more)" if len(write_only) > 8 else ""
-    )
-    site = ClusterSite(
-        file_path=chosen[0],
-        line=chosen[1],
-        symbol=chosen[2],
-        kind="cohesion_bloat",
-        detail=f"Write-only carrier keys with 0 reads: {preview}",
-    )
-    return write_only, (), unbacked, score, (site,)
+        return (), unread, unbacked
+    return unread, (), unbacked
 
 
 def compute_typed_usage_and_bloat(
@@ -421,7 +389,7 @@ def compute_typed_usage_and_bloat(
     lineage: InheritanceLineage | None = None,
     explicit_components: Sequence[str] = (),
 ) -> tuple[FieldUsageSummary, float, tuple[ClusterSite, ...]]:
-    """Compute typed field-usage ledger and Axis-4 cohesion bloat (slices + carrier dead keys)."""
+    """Compute typed field-usage ledger and Axis-4 cohesion bloat (orthogonal slices)."""
 
     if (
         primary_shell.shell_kind != "typed"
@@ -496,14 +464,11 @@ def compute_typed_usage_and_bloat(
 
     c_written = merged_carrier_written or set()
     c_read = merged_carrier_read or set()
-    wo_keys, c_serial_only, ub_keys, carrier_dead_score, carrier_dead_sites = (
-        _compute_carrier_key_usage(
-            written_keys=c_written,
-            read_keys=c_read,
-            has_dynamic_key=merged_carrier_has_dynamic,
-            is_serialized_sink=merged_carrier_is_serialized_sink,
-            write_sites=merged_carrier_write_sites,
-        )
+    wo_keys, c_serial_only, ub_keys = _compute_carrier_key_usage(
+        written_keys=c_written,
+        read_keys=c_read,
+        has_dynamic_key=merged_carrier_has_dynamic,
+        is_serialized_sink=merged_carrier_is_serialized_sink,
     )
     combined_serial_only = tuple(sorted(set(serialized_only_fields) | set(c_serial_only)))
     usage = FieldUsageSummary(unused_fields, combined_serial_only, low_use_fields, wo_keys, ub_keys)
@@ -522,9 +487,8 @@ def compute_typed_usage_and_bloat(
             use_explicit=bool(explicit_components),
         )
 
-    total = round(min(15.0, slice_score + carrier_dead_score), 2)
-    sites = tuple(dict.fromkeys([*slice_sites, *carrier_dead_sites]))
-    return usage, total, sites
+    total = round(min(15.0, slice_score), 2)
+    return usage, total, slice_sites
 
 
 def enrich_carrier_clusters(
@@ -544,14 +508,10 @@ def enrich_carrier_clusters(
         members = member_groups_by_cid.get(cluster.concept_id, ())
         written_keys = set(cluster.carrier_written_keys)
         read_keys = set(cluster.carrier_read_keys)
-        write_sites: list[tuple[str, int, str, set[str]]] = []
         fn_reads: dict[str, set[str]] = defaultdict(set)
         comp_reads: dict[str, set[str]] = defaultdict(set)
 
         for m in members:
-            for k in sorted(m.written_keys):
-                ln = m.write_lines.get(k, m.line)
-                write_sites.append((m.mod.file_path, ln, m.fn.name, {k}))
             if not is_test_fn_mod.get(m.mod.module_id, False) and m.read_keys:
                 fn_reads[m.fn.qualified_name].update(m.read_keys)
                 grp_key = (
@@ -561,34 +521,16 @@ def enrich_carrier_clusters(
                 )
                 comp_reads[grp_key].update(m.read_keys)
 
-        wo_keys, serial_only_keys, ub_keys, dead_score, dead_sites = _compute_carrier_key_usage(
+        wo_keys, serial_only_keys, ub_keys = _compute_carrier_key_usage(
             written_keys=written_keys,
             read_keys=read_keys,
             has_dynamic_key=cluster.carrier_has_dynamic_key or cluster.carrier_read_unknown,
             is_serialized_sink=cluster.carrier_is_serialized_sink,
-            write_sites=write_sites,
         )
         usage = FieldUsageSummary((), serial_only_keys, (), wo_keys, ub_keys)
-        trivial_score, trivial_sites, slice_score, slice_sites = 0.0, (), 0.0, ()
+        slice_score, slice_sites = 0.0, ()
         first_sh = cluster.shells[0] if cluster.shells else None
-        if cluster.is_trivial_carrier and first_sh is not None:
-            trivial_score = round(min(12.0, 8.0 + max(0, len(cluster.touched_functions) - 2)), 2)
-            only_key = next(iter(written_keys | read_keys), cluster.canonical_name)
-            detail = (
-                f"Single-key wrapper carrier `{only_key}` crosses "
-                f"{len(cluster.touched_functions)} function(s) across "
-                f"{len(cluster.touched_modules)} module(s)"
-            )
-            trivial_sites = (
-                ClusterSite(
-                    first_sh.file_path,
-                    first_sh.line,
-                    cluster.canonical_name,
-                    "trivial_carrier",
-                    detail,
-                ),
-            )
-        elif not cluster.carrier_has_dynamic_key and first_sh is not None:
+        if not cluster.carrier_has_dynamic_key and first_sh is not None:
             public_keys = {k for k in (written_keys | read_keys) if not k.startswith("_")}
             if len(public_keys) >= COHESION_CARRIER_MIN_KEYS:
                 scoped_fn = {
@@ -607,8 +549,8 @@ def enrich_carrier_clusters(
                     use_explicit=bool(explicit_components),
                 )
 
-        total_bloat = round(min(15.0, slice_score + dead_score + trivial_score), 2)
-        all_sites = tuple(dict.fromkeys([*slice_sites, *dead_sites, *trivial_sites]))
+        total_bloat = round(min(15.0, slice_score), 2)
+        all_sites = tuple(dict.fromkeys(slice_sites))
         enriched.append(
             replace(
                 cluster,

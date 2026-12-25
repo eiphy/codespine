@@ -11,14 +11,12 @@ from codespine.analysis._anchors import (
     make_sprawl_anchor_cluster,
     normalize_config_key,
 )
-from codespine.analysis._carrier_flow import detect_all_hub_barriers
 from codespine.analysis._config_apply import expand_and_apply_config
 from codespine.analysis._models import (
     ConceptCluster,
     build_function_index,
     build_reexport_index,
     is_test_module,
-    match_target_param,
     module_component_id,
     resolve_callee_fn,
 )
@@ -365,152 +363,6 @@ def _build_crystallization_index(
     )
 
 
-def _trace_uncrystallized_carrier_sprawl(
-    clusters: Sequence[ConceptCluster],
-    facts: CodeFacts,
-    *,
-    cryst: _CrystallizationIndex,
-    env: _GraphEnv,
-    hub_barriers: frozenset[str] = frozenset(),
-    written_config_keys: frozenset[str] = frozenset(),
-) -> dict[str, list[FrictionSite]]:
-    """Trace raw ConfigReadFact dict/var flows into cross-module carrier[...] concepts."""
-
-    tainted_vars: dict[tuple[str, str], tuple[ModuleFacts, ConfigReadFact]] = {}
-    tainted_returns: dict[str, tuple[ModuleFacts, ConfigReadFact]] = {}
-    raw_config_fns: dict[str, tuple[ModuleFacts, ConfigReadFact]] = {}
-
-    for mod in facts.modules:
-        if is_test_module(mod.file_path, mod.module_id):
-            continue
-        for cr in mod.config_reads:
-            if cr.source_kind not in {"config_file", "env_var", "cli_args"}:
-                continue
-            if cr.source_kind == "config_file" and (
-                is_generic_bare_config_name(cr.key)
-                or normalize_config_key(cr.key) in written_config_keys
-            ):
-                continue
-            if cr.enclosing_symbol in hub_barriers:
-                continue
-            if cryst.find_cids(cr, env.fn_by_qname):
-                continue
-            if cr.enclosing_symbol in env.fn_by_qname:
-                if cr.enclosing_symbol not in raw_config_fns:
-                    raw_config_fns[cr.enclosing_symbol] = (mod, cr)
-                if cr.target_var and (cr.enclosing_symbol, cr.target_var) not in tainted_vars:
-                    tainted_vars[(cr.enclosing_symbol, cr.target_var)] = (mod, cr)
-
-    def _taint(key: tuple[str, str], prov: tuple[ModuleFacts, ConfigReadFact]) -> bool:
-        if key not in tainted_vars:
-            tainted_vars[key] = prov
-            return True
-        return False
-
-    for _ in range(4):
-        changed = False
-        for mod in facts.modules:
-            if is_test_module(mod.file_path, mod.module_id):
-                continue
-            for fn in mod.functions:
-                if fn.qualified_name in cryst.fn_to_typed or fn.qualified_name in hub_barriers:
-                    continue
-                for edge in fn.assignments:
-                    if (prov := tainted_vars.get((fn.qualified_name, edge.source))) is None:
-                        continue
-                    if edge.target == "<return>":
-                        if fn.qualified_name not in tainted_returns:
-                            tainted_returns[fn.qualified_name] = prov
-                            changed = True
-                    else:
-                        changed = _taint((fn.qualified_name, edge.target), prov) or changed
-                for call in fn.calls:
-                    target = env.resolve(call.callee, mod)
-                    if target is None or target[1].qualified_name in hub_barriers:
-                        continue
-                    t_fn = target[1]
-                    if call.return_var:
-                        ret_prov = tainted_returns.get(t_fn.qualified_name) or (
-                            raw_config_fns.get(t_fn.qualified_name)
-                            if not t_fn.return_type_refs and not t_fn.is_constructor_for
-                            else None
-                        )
-                        if ret_prov is not None:
-                            changed = (
-                                _taint((fn.qualified_name, call.return_var), ret_prov) or changed
-                            )
-                    if (
-                        call.arg_var
-                        and (arg_prov := tainted_vars.get((fn.qualified_name, call.arg_var)))
-                        is not None
-                    ):
-                        pname = match_target_param(call.param_name, call.param_index, t_fn)
-                        if pname:
-                            changed = _taint((t_fn.qualified_name, pname), arg_prov) or changed
-                        elif call.param_index == -1:
-                            for p in t_fn.params:
-                                changed = _taint((t_fn.qualified_name, p.name), arg_prov) or changed
-        if not changed:
-            break
-
-    # Align variable taint with WeakCarrierNode's intra-function `assign` alias representatives.
-    for mod in facts.modules:
-        if is_test_module(mod.file_path, mod.module_id):
-            continue
-        for fn in mod.functions:
-            fq = fn.qualified_name
-            for edge in fn.assignments:
-                if edge.kind != "assign" or "<return>" in {edge.source, edge.target}:
-                    continue
-                if (prov := tainted_vars.get((fq, edge.source))) is not None:
-                    _taint((fq, edge.target), prov)
-                elif (prov := tainted_vars.get((fq, edge.target))) is not None:
-                    _taint((fq, edge.source), prov)
-
-    carrier_hits: dict[str, list[FrictionSite]] = defaultdict(list)
-    mod_is_test = {m.module_id: is_test_module(m.file_path, m.module_id) for m in facts.modules}
-    for c in clusters:
-        non_test_mods = [m for m in c.touched_modules if not mod_is_test.get(m, False)]
-        if c.primary_kind != "carrier" or len(non_test_mods) < 2:
-            continue
-        mapping_shells = [
-            sh for sh in c.shells if sh.shell_kind == "carrier" and sh.detail_kind == "mapping"
-        ]
-        matched_provs: list[tuple[ModuleFacts, ConfigReadFact]] = []
-        for sh in mapping_shells:
-            fn_q, sep, var_name = sh.identifier.removeprefix("carrier:").rpartition("::")
-            if not sep:
-                continue
-            prov = tainted_vars.get((fn_q, var_name)) or (
-                tainted_returns.get(fn_q) if var_name == "<return>" else None
-            )
-            if prov is not None:
-                matched_provs.append(prov)
-        if not matched_provs:
-            continue
-
-        seen_loc: set[tuple[str, int, str]] = set()
-        for src_mod, cr in matched_provs:
-            loc_key = (src_mod.file_path, cr.line, cr.key)
-            if loc_key not in seen_loc:
-                seen_loc.add(loc_key)
-                detail = (
-                    f"Uncrystallized config `{cr.key}` flows across "
-                    f"{len(non_test_mods)} modules via `{c.canonical_name}`"
-                )
-                carrier_hits[c.concept_id].append(
-                    FrictionSite(src_mod.file_path, cr.line, cr.key, "config_sprawl", detail)
-                )
-        for sh in mapping_shells:
-            if mod_is_test.get(sh.module_id, False):
-                continue
-            detail = f"Module `{sh.module_id}` consumes raw config carrier `{c.canonical_name}`"
-            carrier_hits[c.concept_id].append(
-                FrictionSite(sh.file_path, sh.line, sh.name, "config_sprawl", detail)
-            )
-    return carrier_hits
-
-
 def _evaluate_config_ingress(
     clusters: tuple[ConceptCluster, ...],
     facts: CodeFacts,
@@ -519,7 +371,6 @@ def _evaluate_config_ingress(
     reachable_mods_by_ep: Mapping[str, set[str]],
     reachable_eps_by_concept: dict[str, tuple[str, ...]],
     env: _GraphEnv,
-    hub_barriers: frozenset[str] = frozenset(),
     config_modules: tuple[str, ...] = DEFAULT_CONFIG_MODULES,
 ) -> tuple[
     tuple[ConfigIngressSummary, ...],
@@ -566,16 +417,6 @@ def _evaluate_config_ingress(
     cryst = _build_crystallization_index(clusters, facts, config_modules=config_modules)
     sprawl_sites_map: dict[str, list[FrictionSite]] = defaultdict(list)
     sprawl_severe_map: dict[str, bool] = defaultdict(bool)
-    for cid, c_sites in _trace_uncrystallized_carrier_sprawl(
-        clusters,
-        facts,
-        cryst=cryst,
-        env=env,
-        hub_barriers=hub_barriers,
-        written_config_keys=written_config_keys,
-    ).items():
-        sprawl_sites_map[cid].extend(c_sites)
-        sprawl_severe_map[cid] = True
 
     all_crystallized: set[str] = set()
     config_summaries: list[ConfigIngressSummary] = []
@@ -604,8 +445,10 @@ def _evaluate_config_ingress(
         is_cross = (is_named_env or (source_kind == "config_file" and not is_written)) and len(
             non_ded_mods
         ) >= 2
-        is_single_mod = is_named_env and any(
-            m.module_id in multi_env_scatter_mods for m, _ in sorted_obs
+        is_single_mod = (
+            is_named_env
+            and any(m.module_id in multi_env_scatter_mods for m, _ in sorted_obs)
+            and not (len(non_ded_mods) <= 1 and not is_conflict and bool(cryst_cids))
         )
         status: ConfigIngressStatus = (
             "default_conflict"
@@ -698,15 +541,11 @@ def analyze_entrypoints_and_config(
 ) -> BoundaryAnalysis:
     """Evaluate entrypoint reachability, unreachable islands, config ingress & CONFIG_SPRAWL."""
 
+    del hub_barriers
     reexports = build_reexport_index(facts)
     facts, _ = expand_and_apply_config(facts, reexports=reexports, config=config)
     config_modules = config.config_modules if config is not None else DEFAULT_CONFIG_MODULES
     fn_by_qname, fn_by_name = build_function_index(facts)
-    active_barriers = (
-        hub_barriers
-        if hub_barriers is not None
-        else detect_all_hub_barriers(facts, reexports=reexports)
-    )
     mod_by_id = {m.module_id: m for m in facts.modules}
     env = _GraphEnv(
         fn_by_qname=fn_by_qname,
@@ -742,7 +581,6 @@ def analyze_entrypoints_and_config(
             reachable_mods_by_ep=reachable_mods_by_ep,
             reachable_eps_by_concept=reachable_eps_by_concept,
             env=env,
-            hub_barriers=active_barriers,
             config_modules=config_modules,
         )
     )

@@ -107,20 +107,22 @@ class BigSpine:
     mode: str
 """,
             "obs_a/mod.py": """
+import yaml
 from pathlib import Path
 from spine_pkg.cfg import BigSpine
 
 def read_obs_a(cfg: BigSpine) -> str:
     p = Path("configs/pipeline_run.yaml")
-    return p.read_text() + cfg.title
+    return str(yaml.safe_load(p.read_text())) + cfg.title
 """,
             "obs_b/mod.py": """
+import yaml
 from pathlib import Path
 from spine_pkg.cfg import BigSpine
 
 def read_obs_b(cfg: BigSpine) -> str:
     p = Path("configs/pipeline_run.yaml")
-    return p.read_text() + cfg.mode
+    return str(yaml.safe_load(p.read_text())) + cfg.mode
 """,
             # 4. Cohesion bloat: 15-field god object with disjoint slices across 3 components
             "god_pkg/context.py": """
@@ -337,11 +339,12 @@ def save_cfg(row: TicketRow) -> None:
     Path("configs/one_rw.yaml").write_text(row.ticket_key, encoding="utf-8")
 """,
             "io_pkg/reader.py": """
+import yaml
 from pathlib import Path
 from sched.models import TicketRow
 
 def load_cfg(row: TicketRow) -> str:
-    return Path("configs/one_rw.yaml").read_text(encoding="utf-8") + row.stage
+    return str(yaml.safe_load(Path("configs/one_rw.yaml").read_text(encoding="utf-8"))) + row.stage
 """,
             "solo_pkg/watch.py": """
 from dataclasses import dataclass
@@ -505,8 +508,8 @@ class ShadowCapRecord:
             # P2 #1, #3, #4: Pure carrier drift real file_path, reverse-order multi-hop aliases,
             # and chained get_client().fetch() NOT colliding with local def fetch()
             "pipe_x/mod.py": """
-def produce_payload(k1: str, k2: str, k3: str) -> dict:
-    d = {"k1": k1, "k2": k2, "k3": k3, "k4": k1}
+def produce_payload(df):
+    d = df.select("k1", "k2", "k3", "k4")
     step = d
     final_box = step
     return final_box
@@ -518,11 +521,12 @@ def fetch() -> str:
 def get_client():
     return object()
 
-def consume_payload(row: dict) -> str:
+def consume_payload(row):
     alias2 = row
     alias1 = alias2
-    val = get_client().fetch()
-    return f"{alias1['k1']}:{alias1['k2']}:{alias1['k3']}:{alias1['k5']}:{val}"
+    _ = get_client().fetch()
+    filtered = alias1.select("k1", "k2", "k3", "k4")
+    return filtered.rename({"k4": "k5"})
 """,
         },
     )

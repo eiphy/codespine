@@ -294,7 +294,7 @@ def run_step_b() -> str:
     )
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
-    assert any("CONFIG_SPRAWL" in c.pattern_tags for c in carriers)
+    assert carriers == []
 
     # Test modules must be excluded from carrier sprawl counts and sites when include_tests=True.
     test_only_dir = _write_tree(
@@ -352,13 +352,7 @@ def test_read() -> str:
     )
     _, rep_mixed = analyze_paths([mixed_dir], AnalyzeOptions(min_modules=1, include_tests=True))
     mixed_carriers = [c for c in rep_mixed.concepts if c.primary_kind == "carrier"]
-    assert any("CONFIG_SPRAWL" in c.pattern_tags for c in mixed_carriers)
-    assert all(
-        "test_cfg" not in site.file_path
-        for c in mixed_carriers
-        for site in c.friction_sites
-        if site.kind == "config_sprawl"
-    )
+    assert mixed_carriers == []
 
 
 def test_cohesion_bloat_module_threshold_and_explicit_components(tmp_path: Path) -> None:
@@ -409,27 +403,33 @@ def test_cohesion_bloat_module_threshold_and_explicit_components(tmp_path: Path)
     _, rep_3_exp = analyze_paths([dir_3_exp], AnalyzeOptions(min_modules=1))
     assert "COHESION_BLOAT" in _concept_by_shell(rep_3_exp, "WideModel").pattern_tags
 
-    # Orthogonal-slice carrier follows the same 3-vs-4 module rule (all 10 keys read -> 0 dead).
-    keys = ", ".join(f'"k{i:02d}": "v"' for i in range(1, 11))
+    # Orthogonal-slice table carrier follows the same 3-vs-4 module rule.
+    writes = "\n    ".join(f'bag["k{i:02d}"] = "v"' for i in range(1, 11))
     carrier_base = {
         "cp/__init__.py": "",
         "cp/prod.py": f"""
+from pandas import DataFrame
 from cp.c1 import r1
 from cp.c2 import r2, r2b
 from cp.c3 import r3, r3b
 
-def build() -> str:
-    bag = {{{keys}}}
+def build(bag: DataFrame) -> str:
+    {writes}
     return r1(bag) + r2(bag) + r2b(bag) + r3(bag) + r3b(bag)
 """,
-        "cp/c1.py": 'def r1(bag: dict[str, str]) -> str:\n    return bag["k01"] + bag["k02"]\n',
+        "cp/c1.py": (
+            "from pandas import DataFrame\n"
+            'def r1(bag: DataFrame) -> str:\n    return str(bag["k01"]) + str(bag["k02"])\n'
+        ),
         "cp/c2.py": (
-            'def r2(bag: dict[str, str]) -> str:\n    return bag["k03"] + bag["k04"]\n'
-            'def r2b(bag: dict[str, str]) -> str:\n    return bag["k05"] + bag["k06"]\n'
+            "from pandas import DataFrame\n"
+            'def r2(bag: DataFrame) -> str:\n    return str(bag["k03"]) + str(bag["k04"])\n'
+            'def r2b(bag: DataFrame) -> str:\n    return str(bag["k05"]) + str(bag["k06"])\n'
         ),
         "cp/c3.py": (
-            'def r3(bag: dict[str, str]) -> str:\n    return bag["k07"] + bag["k08"]\n'
-            'def r3b(bag: dict[str, str]) -> str:\n    return bag["k09"] + bag["k10"]\n'
+            "from pandas import DataFrame\n"
+            'def r3(bag: DataFrame) -> str:\n    return str(bag["k07"]) + str(bag["k08"])\n'
+            'def r3b(bag: DataFrame) -> str:\n    return str(bag["k09"]) + str(bag["k10"])\n'
         ),
     }
     carrier_3_dir = _write_tree(tmp_path / "carrier3", carrier_base)
@@ -444,9 +444,13 @@ def build() -> str:
             "cp/prod.py": carrier_base["cp/prod.py"].replace(
                 "from cp.c3 import r3, r3b", "from cp.c3 import r3\nfrom cp.c4 import r3b"
             ),
-            "cp/c3.py": 'def r3(bag: dict[str, str]) -> str:\n    return bag["k07"] + bag["k08"]\n',
+            "cp/c3.py": (
+                "from pandas import DataFrame\n"
+                'def r3(bag: DataFrame) -> str:\n    return str(bag["k07"]) + str(bag["k08"])\n'
+            ),
             "cp/c4.py": (
-                'def r3b(bag: dict[str, str]) -> str:\n    return bag["k09"] + bag["k10"]\n'
+                "from pandas import DataFrame\n"
+                'def r3b(bag: DataFrame) -> str:\n    return str(bag["k09"]) + str(bag["k10"])\n'
             ),
         },
     )

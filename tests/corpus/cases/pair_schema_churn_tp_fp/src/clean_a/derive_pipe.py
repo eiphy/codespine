@@ -6,5 +6,7 @@ def col(name: str):
 
 
 def augment_bars(df):
-    out = df.with_columns(col("vol").alias("vol_ma")).select(col("bar_id"), col("vol"), col("vol_ma"))
+    selected = df.select(col("px").alias("price"), "qty", "bar_id", "vol")
+    renamed = selected.rename({"px": "price"})
+    out = renamed.with_columns(col("vol").alias("vol_ma"))
     return consume_bars(out)

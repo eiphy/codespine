@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from codespine.analysis.clustering import ConceptCluster, cluster_concepts
 from codespine.analysis.entrypoints import BoundaryAnalysis, analyze_entrypoints_and_config
+from codespine.analysis.hygiene import analyze_hygiene
 from codespine.analysis.scoring import score_concepts
 from codespine.ir.facts import CodeFacts, assign_component_hierarchy
 from codespine.ir.report import AnalysisReport
@@ -38,6 +39,7 @@ __all__ = [
     "ConceptCluster",
     "analyze_entrypoints_and_config",
     "analyze_facts",
+    "analyze_hygiene",
     "cluster_concepts",
     "score_concepts",
 ]

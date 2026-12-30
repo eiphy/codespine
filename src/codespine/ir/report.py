@@ -94,8 +94,9 @@ from codespine.ir._report_items import (
 from codespine.ir.boundary import ConfigIngressSummary, EntrypointSummary
 from codespine.ir.facts import ParseError
 from codespine.ir.health import HealthSummary, compute_health_summary
+from codespine.ir.hygiene import HygieneReport
 
-REPORT_SCHEMA_VERSION = "codespine-report/v4"
+REPORT_SCHEMA_VERSION = "codespine-report/v5"
 ComponentMode = Literal["explicit", "none"]
 _COMPONENT_MODES: frozenset[str] = frozenset({"explicit", "none"})
 
@@ -249,20 +250,29 @@ class AnalysisReport:
     scope_warnings: tuple[str, ...] = ()
     health: HealthSummary | None = None
     component_mode: ComponentMode = "none"
+    hygiene: HygieneReport = field(default_factory=HygieneReport)
 
     def __post_init__(self) -> None:
         if self.health is None:
             object.__setattr__(
                 self,
                 "health",
-                compute_health_summary(self.concepts, module_count=self.stats.module_count),
+                compute_health_summary(
+                    self.concepts,
+                    module_count=self.stats.module_count,
+                    hygiene=self.hygiene.summary,
+                ),
             )
 
     def to_dict(self) -> dict[str, object]:
         resolved_health = (
             self.health
             if self.health is not None
-            else compute_health_summary(self.concepts, module_count=self.stats.module_count)
+            else compute_health_summary(
+                self.concepts,
+                module_count=self.stats.module_count,
+                hygiene=self.hygiene.summary,
+            )
         )
         return {
             "schema_version": self.schema_version,
@@ -276,6 +286,7 @@ class AnalysisReport:
             "scope_warnings": list(self.scope_warnings),
             "health": resolved_health.to_dict(),
             "component_mode": self.component_mode,
+            "hygiene": self.hygiene.to_dict(),
         }
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -296,11 +307,21 @@ class AnalysisReport:
             )
         )
         stats = ScanStats.from_dict(_expect_mapping(data.get("stats"), "AnalysisReport.stats"))
+        raw_hygiene = data.get("hygiene")
+        hygiene = (
+            HygieneReport.from_dict(_expect_mapping(raw_hygiene, "AnalysisReport.hygiene"))
+            if raw_hygiene is not None
+            else HygieneReport()
+        )
         raw_health = data.get("health")
         health = (
             HealthSummary.from_dict(_expect_mapping(raw_health, "AnalysisReport.health"))
             if raw_health is not None
-            else compute_health_summary(concepts, module_count=stats.module_count)
+            else compute_health_summary(
+                concepts,
+                module_count=stats.module_count,
+                hygiene=hygiene.summary,
+            )
         )
         component_mode = _expect_str(
             data.get("component_mode", "none"), "AnalysisReport.component_mode"
@@ -342,6 +363,7 @@ class AnalysisReport:
             ),
             health=health,
             component_mode=cast(ComponentMode, component_mode),
+            hygiene=hygiene,
         )
 
     @classmethod

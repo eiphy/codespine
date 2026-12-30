@@ -6,7 +6,7 @@
 
 From the perspective of core data representations (dataclasses, dicts, configurations, etc.), codespine helps:
 - **Codebase Comprehension** — Extract core **Data Spines**, launch entrypoints, and config/env ingress from an unfamiliar repository in seconds without executing code (`codespine show` / `codespine analyze --open`).
-- **Codebase Quality Measurement** — Quantify structural data health (`representation_debt`, 4-axis active friction, polymorphic shell count, and dead-model candidates) within a project and across releases.
+- **Codebase Quality Measurement** — Quantify structural data health (`representation_debt`, 4-axis active friction, polymorphic shell count, and dead-model candidates) alongside implementation hygiene (`hygiene_debt`, cross-file AST clones, and oversized/complex functions) rolled up into `total_debt = representation_debt + hygiene_debt`.
 - **Agent Guardrails & Architecture Refactoring** — Give coding agents repo-wide structural context so they don't just write local patches: ground on Protected Spines *before* editing (`codespine show`), block sloppy duplicate schemas *before* commit (`codespine check`), and inspect flagged `file:line` sites to propose clean architectural consolidations.
 - **Latent Bug & Regression Discovery** — Pinpoint high-risk drift seams (`file:line`) where parallel schemas, raw-`dict` branches, or duplicated config/env handlers diverge — guiding coding agents straight to **silent data loss, missing fallback keys, and unpatched validation/security flaws** that linters, type checkers, and unit tests miss.
 - **Coding Agent Benchmarking & Evaluation** — Benchmark coding agents beyond unit-test `pass@1`. Given `(base_commit, agent_patch)`, `codespine` deterministically measures `debt_delta`, newly introduced parallel structures, and boundary bypasses via pure static AST (zero sandbox execution overhead) — separating agents that preserve codebase architecture from agents that pass tests via sloppy shortcuts. See the **[84-Run Production-Repo Gemini 4 Paired Ablation (`benchmarks/PRODUCTION_BENCHMARK.md`)](benchmarks/PRODUCTION_BENCHMARK.md)** across 50k+ LoC Python codebases, plus the self-contained **[CodeSpine StyleBench (`benchmarks/style_bench/`)](benchmarks/style_bench/README.md)** and its **[48-Run Clean-Room Results](benchmarks/style_bench/RESULTS.md)**.
@@ -120,8 +120,8 @@ flowchart LR
   CHECK -->|"Added ignore rule"| REV["REVIEW REQUIRED (Human)"]
 ```
 
-- **`codespine show [concept]`** gives the agent a read-only snapshot of protected core contracts, fields, and existing shells in one command (zero temp files).
-- **`codespine check`** compares your working tree against a Git base preset using `--fail-on recommended` (`--fail-on new-hotspot,worse-hotspot,new-shadow,new-private-bypass`), exiting `0` with a single summary line when clean or `1` with actionable `file:line` violations:
+- **`codespine show [concept]`** gives the agent a read-only snapshot of protected core contracts, fields, existing shells, and top implementation hygiene findings in one command (zero temp files).
+- **`codespine check`** compares your working tree against a Git base preset using `--fail-on recommended` (`--fail-on new-hotspot,worse-hotspot,new-shadow,new-private-bypass,new-exact-clone,new-oversized-func`), exiting `0` with a single summary line when clean or `1` with actionable `file:line` violations (while surfacing softer structural/near clones and moderate function growth under `## Review Advisories (non-blocking)`):
 
 | Command | Compares current working tree against | Best for |
 | --- | --- | --- |
@@ -171,14 +171,23 @@ Key empirical observations (full task matrix & anonymized before/after code diff
 
 ## 4. Sample Codebase Scans (Commit-Pinned)
 
-Out-of-the-box static scans across four open-source Python repositories (`0` parse errors, zero project code imported or executed):
+Out-of-the-box `v0.2.0` static scans across four open-source Python repositories (`0` parse errors, zero project code imported or executed):
 
-| Repository & Pinned Commit | Modules (Time) | Debt | Hotspots | Healthy Spines | Zombies | Key Verified Findings |
-| --- | --- | --- | --- | --- | --- | --- |
-| [`fastapi/fastapi` @ `a11076c`](https://github.com/fastapi/fastapi/tree/a11076c7e22a1d756f3641e7e4a8d8b4b886b229) | `54` (`0.9s`) | `32.7` | `1` | `5` | `0` | Identifies `DefaultPlaceholder`, `Dependant`, `TelemetryConfig`, `Query` & `SecurityBase` as Healthy Spines; surfaces internal `_compat.ModelField` seam (suppressible via `.codespine.toml`); `0` false zombies |
-| [`modelcontextprotocol/python-sdk` @ `643f5e9`](https://github.com/modelcontextprotocol/python-sdk/tree/643f5e9242b1f6012ba713f0e820bca44cacb15e) | `136` (`1.6s`) | `626.2` | `2` *(+1 local)* | `18` | `3` | Auto-skips generated wire modules; surfaces `Resource`, `Prompt` & `AuthorizationRequest` splits |
-| [`openai/openai-agents-python` @ `f6a4ffb`](https://github.com/openai/openai-agents-python/tree/f6a4ffba148ffb5383be51f3e37232db67352e0c) | `315` (`9.6s`) | `274.9` | `14` | `132` | `12` | Surfaces `RunErrorDetails` vs `RunResultBase`, `Usage`, `FileEntry` key mismatch, `SandboxAgent` & `CloudflareBucketMountConfig` shadows, plus `SessionSettings` private bypass |
-| [`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150) | `549` (`13.7s`) | `539.7` | `19` *(+9 local)* | `169` | `0` | Surfaces `UsageMetrics` vs `TokenProcess` lossy roundtrip, `OPENAI_BASE_URL` precedence split, `TodoItem` copies, `Memory` vs `MemoryConfig`, plus `Agent` & `Crew` bloat; `0` false zombies |
+| Repository & Pinned Commit | Modules (Time) | Rep / Hygiene Debt | Hotspots | Healthy Spines | Clones *(Hard)* | Oversized *(Severe)* | Key Verified Findings |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [`fastapi/fastapi` @ `a11076c`](https://github.com/fastapi/fastapi/tree/a11076c7e22a1d756f3641e7e4a8d8b4b886b229) | `54` (`1.4s`) | `32.7` / `0.0` | `1` | `5` | `0` *(0)* | `0` *(0)* | Identifies `DefaultPlaceholder`, `Dependant`, `TelemetryConfig`, `Query` & `SecurityBase` as Healthy Spines; `0` false zombies, `0` hygiene false positives despite `822`-line `Annotated[..., Doc(...)]` signatures |
+| [`modelcontextprotocol/python-sdk` @ `643f5e9`](https://github.com/modelcontextprotocol/python-sdk/tree/643f5e9242b1f6012ba713f0e820bca44cacb15e) | `136` (`2.6s`) | `626.2` / `0.0` | `2` *(+1 local)* | `18` | `0` *(0)* | `0` *(0)* | Auto-skips generated wire modules; surfaces `Resource`, `Prompt` & `AuthorizationRequest` splits; `0` hygiene false positives |
+| [`openai/openai-agents-python` @ `f6a4ffb`](https://github.com/openai/openai-agents-python/tree/f6a4ffba148ffb5383be51f3e37232db67352e0c) | `315` (`16.0s`) | `274.9` / `603.5` | `14` | `132` | `14` *(5)* | `11` *(6)* | Surfaces `RunErrorDetails` vs `RunResultBase`, `Usage`, `FileEntry`, `SessionSettings` private bypass, `50`-line handoff & `32`-line sandbox recovery clones, plus `1,700+`-line core runner loops |
+| [`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150) | `549` (`10.9s`) | `539.7` / `66.8` | `19` *(+9 local)* | `169` | `9` *(2)* | `2` *(0)* | Surfaces `UsageMetrics` vs `TokenProcess`, `OPENAI_BASE_URL` split, `TodoItem` copies, `Agent`/`Crew` bloat, plus `ExcelKnowledgeSource` copy-paste & `agent_executor` block duplication |
+
+### Verified Implementation Hygiene Highlights (v0.2.0)
+
+- **Zero-noise calibration on clean libraries (`fastapi` & `mcp-python-sdk`)**: Both repositories report `0` clones, `0` oversized functions, and `0.0` hygiene debt — correctly ignoring `FastAPI.__init__`'s `822`-line `Annotated[..., Doc(...)]` parameter signature (`166` actual body lines) and `16` single-return HTTP verb wrappers (`get`/`put`/`post`/`delete`/...).
+- **Cross-file copy-paste & severe runner loops ([`openai/openai-agents-python` @ `f6a4ffb`](https://github.com/openai/openai-agents-python/tree/f6a4ffba148ffb5383be51f3e37232db67352e0c))**:
+  - **50-line verbatim handoff clone (`hard`)**: [`handoffs/__init__.py:329-386`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/handoffs/__init__.py#L329-L386) (`handoff` / `_invoke_handoff_impl`) and [`realtime/handoffs.py:133-190`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/realtime/handoffs.py#L133-L190) (`realtime_handoff` / `_invoke_handoff_impl`) duplicate 50 executable lines identically, differing only in `Agent` vs `RealtimeAgent` type annotations.
+  - **Sandbox & security helper duplication**: [`daytona/sandbox.py:1139-1173`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/extensions/sandbox/daytona/sandbox.py#L1139-L1173) and [`e2b/sandbox.py:1539-1572`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/extensions/sandbox/e2b/sandbox.py#L1539-L1572) duplicate `32` lines of snapshot remount/error-chain recovery verbatim (`hard`); [`_mount_security.py:659-670`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/sandbox/_mount_security.py#L659-L670) and [`_redaction.py:12-23`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/sandbox/entries/mounts/_redaction.py#L12-L23) duplicate the URL credential-redaction guard `_url_contains_inline_authority` line-for-line.
+  - **Severe oversized core loops**: [`AgentRunner._run_impl`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/run.py#L642) (`1,742` body non-data lines, `259` branches, depth `10`), [`resolve_interrupted_turn`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/run_internal/turn_resolution.py#L1400) (`1,732` lines, `264` branches), and [`start_streaming`](https://github.com/openai/openai-agents-python/blob/f6a4ffba148ffb5383be51f3e37232db67352e0c/src/agents/run_internal/run_loop.py#L995) (`1,312` lines, `218` branches, depth `7`).
+- **Copy-paste bypassing a base class ([`crewAIInc/crewAI` @ `a3bed5b`](https://github.com/crewAIInc/crewAI/tree/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150))**: [`ExcelKnowledgeSource`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/knowledge/source/excel_knowledge_source.py#L45-L101) inherits `BaseKnowledgeSource` instead of `BaseFileKnowledgeSource` and verbatim-copies `_process_file_paths` (`21` lines, `hard`) and `validate_content` (`14` lines) from [`base_file_knowledge_source.py`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/knowledge/source/base_file_knowledge_source.py#L54-L116) — logging the `file_path` deprecation warning **twice** during initialization (`model_post_init` + `_process_file_paths`); alongside a `17`-line `hard` block copy between [`agent_executor.py:2054`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/agents/agent_executor.py#L2054) and [`agent_utils.py:1494`](https://github.com/crewAIInc/crewAI/blob/a3bed5bab0c9905644b5e0bd63b1ab06cf0bb150/lib/crewai/src/crewai/utilities/agent_utils.py#L1494).
 
 ![CodeSpine Quadrant Distribution on crewAI @ a3bed5b](docs/assets/crewai-a3bed5b-dark.png)
 
@@ -204,6 +213,16 @@ Every discovered data concept (`dataclass`, Pydantic `BaseModel` including `Fiel
 
 *(Explicitly marked data models retain `data` status even with rich domain methods; structural `typing.Protocol` and union `A | B` parameter conversions are bridged across shell flows; OOP parent/child inheritance hierarchies, shared in-repo base classes, `Enum`/`Protocol`/`ABC` types, `*Service`/`*Client` behavior classes, unmarked behavior classes, and codegen files are automatically excluded from false parallel-shadow penalties.)*
 
+### Implementation Hygiene & Dual-Track Gating (v0.2.0)
+
+Alongside the Data Spine representation layer, `codespine` runs a zero-dependency stdlib AST **Implementation Hygiene** pass without altering `representation_debt`:
+
+- **Cross-File AST Clone Detection**:
+  - **Strict Exact Clones (`exact_function` / `exact_block`)**: Alpha-renames local variables and parameters while stripping static type annotations and preserving literals, global references, attribute names, and keyword argument names. Detects copied multi-statement or compound-block helper functions (`>= 10` body executable lines, skipping thin single-statement forwarding wrappers), non-trivial compound statements (`If`/`For`/`While`/`Try`/`With`), and contiguous 6-statement sliding windows (`>= 12` executable lines, `< 85%` function coverage) with overlapping-window interval merging and containment pruning. Cross-file exact clones with `>= 15` executable lines are classified as `hard` and block `--fail-on recommended` via `new-exact-clone`, with existing `file:line` sites listed so coding agents reuse the original helper instead of copying it.
+  - **Structural & Near Clones (`structural_function` / `near_function`)**: Normalizes literals by type tag and computes 5-token AST shingle Jaccard similarity (with an inverted index skipping high-frequency shingles `> 25` functions). Always emitted as non-blocking `advisory` clues under `## Review Advisories (non-blocking)`.
+- **Oversized & High-Complexity Functions**: Measures function-body `non_data_lines` (excluding `def` signatures, type/Doc annotations, blank lines, comments, leading docstrings, and pure literal/container data tables spanning `>= 8` lines), branch count (`branches`), and `elif`-flat nesting depth (`max_depth`). Flat declarative builders (low branches) are spared from the `300`-line branch check; functions reaching `>= 500` non-data lines with `>= 15` branches (or growing significantly from an existing oversized baseline) trigger `new-oversized-func`.
+- **Unified Debt**: `hygiene_debt` scores extra clone copies (`0.25` exact, `0.10` structural/near) and oversized length/branch excess (`max(0, non_data_lines - 250) * 0.05 + max(0, branches - 15) * 0.20`), combining cleanly into `total_debt = representation_debt + hygiene_debt`.
+
 ### Explicit Configuration (`.codespine.toml`) & Audited Suppressions
 
 ```toml
@@ -211,6 +230,19 @@ preset = "default"
 exclude = ["examples/**", "benchmarks/**"]
 components = ["myapp.api.*", "myapp.core.*", "myapp.storage.*"]
 config_modules = ["config", "settings", "cli", "env", "bootstrap"]
+
+[hygiene]
+enabled = true
+exclude = ["myapp/snapshots/**"]
+min_clone_lines = 10
+exact_clone_gate_lines = 15
+min_block_lines = 12
+near_clone_min_lines = 15
+near_clone_similarity = 0.78
+advisory_func_lines = 300
+severe_func_lines = 500
+min_func_branches = 15
+growth_delta_lines = 30
 
 [[suppress]]
 concept = "LegacyOrderV1"

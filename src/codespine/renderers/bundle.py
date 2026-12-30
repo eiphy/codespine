@@ -254,6 +254,8 @@ def _trim_tail_overflow(
     overflow: dict[str, list[dict[str, object]]] = {}
     overflow_counts: dict[str, int] = {}
     trim_order = (
+        "hygiene_oversized",
+        "hygiene_clones",
         "suppressed_findings",
         "zombies",
         "entrypoints",
@@ -456,6 +458,21 @@ class BundleRenderer:
             for sup in c.suppressions
         ]
 
+        hygiene_clones = [
+            {
+                **grp.to_dict(),
+                "sites": [
+                    {**st.to_dict(), "file_path": _relativize_path(st.file_path, target_roots)}
+                    for st in grp.sites
+                ],
+            }
+            for grp in report.hygiene.clones
+        ]
+        hygiene_oversized = [
+            {**fn.to_dict(), "file_path": _relativize_path(fn.file_path, target_roots)}
+            for fn in report.hygiene.oversized_functions
+        ]
+
         index_payload: dict[str, object] = {
             "schema_version": BUNDLE_INDEX_SCHEMA_VERSION,
             "targets": [_to_posix(t) for t in report.targets],
@@ -480,6 +497,9 @@ class BundleRenderer:
             "healthy_count": len(healthy_concepts),
             "healthy_concepts": healthy_concepts,
             "suppressed_findings": suppressed_findings,
+            "hygiene_summary": report.hygiene.summary.to_dict(),
+            "hygiene_clones": hygiene_clones,
+            "hygiene_oversized": hygiene_oversized,
         }
         if report.health is not None:
             index_payload["health"] = report.health.to_dict()

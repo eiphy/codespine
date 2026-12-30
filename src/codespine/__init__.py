@@ -2,15 +2,32 @@
 
 from __future__ import annotations
 
-from codespine.compare import GateRuleError, compare_reports
+from codespine.compare import RECOMMENDED_GATE_RULES, GateRuleError, compare_reports
 from codespine.config import (
     CodeSpineConfig,
     ConfigError,
+    HygieneConfig,
     SuppressRule,
     load_config,
     write_init_config,
 )
-from codespine.ir import AnalysisReport, CodeFacts, DataConcept, DiffReport, HealthSummary
+from codespine.ir import (
+    AnalysisReport,
+    CloneGroup,
+    CloneGroupDiff,
+    CloneKind,
+    CloneSite,
+    CodeFacts,
+    DataConcept,
+    DiffReport,
+    HealthSummary,
+    HygieneDiff,
+    HygieneReport,
+    HygieneSeverity,
+    HygieneSummary,
+    OversizedFunction,
+    OversizedFunctionDelta,
+)
 from codespine.parsers import FactExtractor
 from codespine.pipeline import AnalyzeOptions, analyze_paths
 from codespine.renderers import (
@@ -24,13 +41,17 @@ from codespine.renderers import (
     ShowMarkdownRenderer,
 )
 
-__version__ = "0.1.5"
+__version__ = "0.2.0"
 
 __all__ = [
     "AnalysisReport",
     "AnalyzeOptions",
     "BundleManifest",
     "BundleRenderer",
+    "CloneGroup",
+    "CloneGroupDiff",
+    "CloneKind",
+    "CloneSite",
     "CodeFacts",
     "CodeSpineConfig",
     "ConfigError",
@@ -41,8 +62,16 @@ __all__ = [
     "GateRuleError",
     "HealthSummary",
     "HtmlRenderer",
+    "HygieneConfig",
+    "HygieneDiff",
+    "HygieneReport",
+    "HygieneSeverity",
+    "HygieneSummary",
     "JsonRenderer",
     "MarkdownRenderer",
+    "OversizedFunction",
+    "OversizedFunctionDelta",
+    "RECOMMENDED_GATE_RULES",
     "Renderer",
     "ShowMarkdownRenderer",
     "SuppressRule",

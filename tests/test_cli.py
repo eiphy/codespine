@@ -58,7 +58,7 @@ def test_cli_multi_root_outputs_and_parse_error_tolerance(tmp_path: Path, capsys
     report_data = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     facts_data = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))
     assert report_data["stats"]["parse_error_count"] == 1
-    assert report_data["schema_version"] == "codespine-report/v4"
+    assert report_data["schema_version"] == "codespine-report/v5"
     assert facts_data["schema_version"] == "codespine-facts/v4"
     type_names = {t["name"] for m in facts_data["modules"] for t in m["types"]}
     assert "Trade" in type_names

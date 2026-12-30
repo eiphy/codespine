@@ -96,11 +96,19 @@ class HtmlRenderer:
 
     def render(self, report: AnalysisReport) -> str:
         s = report.stats
-        health_suffix = (
-            f" &middot; debt {report.health.representation_debt:.1f}"
-            if report.health is not None
-            else ""
-        )
+        health_suffix = ""
+        if report.health is not None:
+            h = report.health
+            tot = h.total_debt if (h.total_debt or h.hygiene_debt) else round(
+                h.representation_debt + h.hygiene_debt, 2
+            )
+            if h.hygiene_debt > 0:
+                health_suffix = (
+                    f" &middot; debt {tot:.1f} "
+                    f"(rep {h.representation_debt:.1f} + hyg {h.hygiene_debt:.1f})"
+                )
+            else:
+                health_suffix = f" &middot; debt {tot:.1f}"
         targets_display, targets_full = _format_targets(report.targets)
         payload = _safe_json_for_html(report)
         parse_err_badge = _render_parse_error_badge(report)
@@ -154,6 +162,8 @@ class HtmlRenderer:
             "role='tab' aria-selected='false'>Config (0)</button>\n"
             "<button type='button' class='tab-btn' data-tab='zombies' "
             "role='tab' aria-selected='false'>Zombies (0)</button>\n"
+            "<button type='button' class='tab-btn' data-tab='hygiene' "
+            "role='tab' aria-selected='false'>Hygiene (0)</button>\n"
             "</nav>\n"
             "<div class='list-pane' id='list-pane'><div id='tab-panel'></div></div>\n"
             "<div class='drawer-splitter' id='drawer-splitter' role='separator' "

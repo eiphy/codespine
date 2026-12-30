@@ -16,7 +16,6 @@ from codespine.ir.facts import (
     FunctionFact,
     KeyAccessFact,
     ParamFact,
-    RenameFact,
 )
 from codespine.parsers._python_chains import extract_chain_source, iter_chain_attr_accesses
 from codespine.parsers._python_flow import (
@@ -40,9 +39,7 @@ from codespine.parsers._python_flow import (
 )
 from codespine.parsers._python_flow import collect_table_columns as _collect_table_columns
 from codespine.parsers._python_flow import collect_target_var_names as _collect_target_var_names
-from codespine.parsers._python_flow import extract_col_aliases as _extract_col_aliases
 from codespine.parsers._python_flow import extract_dict_literal_ops as _extract_dict_literal_ops
-from codespine.parsers._python_flow import extract_dict_str_pairs as _extract_dict_str_pairs
 from codespine.parsers._python_flow import target_name as _target_name
 from codespine.parsers._python_types import (
     dotted_name,
@@ -115,7 +112,6 @@ class _FunctionBodyScanner:
         self.assignments: list[FlowEdge] = []
         self.calls: list[CallBinding] = []
         self.key_accesses: list[KeyAccessFact] = []
-        self.renames: list[RenameFact] = []
         self.roundtrips: list[ConversionFact] = []
         self.attr_accesses: list[AttrAccessFact] = []
         self.field_mappings: list[FieldMapFact] = []
@@ -278,16 +274,6 @@ class _FunctionBodyScanner:
                 self._add_key_access(
                     recv, tuple(cols), call.lineno, access_kind="read", carrier_kind="table"
                 )
-            self.renames.extend(_extract_col_aliases(call, recv))
-        elif tail == "rename":
-            mapping_node = (
-                call.args[0]
-                if call.args
-                else next((kw.value for kw in call.keywords if kw.arg == "columns"), None)
-            )
-            if mapping_node is not None:
-                for old_k, new_k in _extract_dict_str_pairs(mapping_node):
-                    self.renames.append(RenameFact(recv, old_k, new_k, call.lineno))
         elif tail in _RECORD_TO_MAPPING_METHODS and not self.in_serialization_method:
             self.roundtrips.append(
                 ConversionFact(recv, "record", return_var or "", "mapping", tail, call.lineno)
@@ -774,7 +760,7 @@ def extract_function_fact(
         assignments=tuple(scanner.assignments),
         calls=tuple(scanner.calls),
         key_accesses=tuple(scanner.key_accesses),
-        renames=tuple(scanner.renames),
+        renames=(),
         roundtrips=tuple(scanner.roundtrips),
         attr_accesses=tuple(scanner.attr_accesses),
         field_mappings=tuple(scanner.field_mappings),

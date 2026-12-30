@@ -378,13 +378,8 @@ def _assemble_typed_cluster(
     if factory_dominant:
         ctor_bypass_sites.extend(state.direct_class_bypass_sites[root])
 
-    merged_renames = list(
-        dict.fromkeys([*fm_rename_pairs.get(root, ()), *state.carrier_rename_pairs.get(root, ())])
-    )
-    merged_rename_sites = [
-        *fm_rename_sites.get(root, ()),
-        *state.carrier_rename_sites.get(root, ()),
-    ]
+    merged_renames = list(dict.fromkeys(fm_rename_pairs.get(root, ())))
+    merged_rename_sites = list(fm_rename_sites.get(root, ()))
     field_usage, cohesion_score, cohesion_sites = compute_typed_usage_and_bloat(
         facts,
         primary_shell=primary,

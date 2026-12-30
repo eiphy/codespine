@@ -273,7 +273,7 @@ def _score_friction_components(
         sprawl_pts = 14.0
         sites.extend(sprawl_sites)
 
-    # Axis 3: Schema Churn (0-20): explicit .rename + cross-shell field_mappings + carrier drift
+    # Axis 3: Schema Churn (0-20): cross-shell field_mappings + mapping carrier drift
     rename_pts = min(20.0, 6.0 * len(cluster.rename_pairs)) if cluster.rename_pairs else 0.0
     if cluster.rename_sites:
         sites.extend(cluster.rename_sites)

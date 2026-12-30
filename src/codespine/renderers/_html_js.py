@@ -5,7 +5,7 @@ from __future__ import annotations
 HTML_JS = r"""
 const data = JSON.parse(document.getElementById('codespine-data').textContent);
 const state = {selectedQuad:null, showNormal:false, axisFilter:null, activeTab:'concepts',
-  selectedId:null, search:'', theme:'dark', splitPct:62, listPct:42};
+  selectedId:null, selectedHygieneId:null, search:'', theme:'dark', splitPct:62, listPct:42};
 let hoveredId = null, lastChartCtx = null, lastStageSize = {W:0, H:0};
 let draggingSplit = false, draggingDrawerSplit = false;
 const FRICTION_AXES = [
@@ -22,7 +22,8 @@ const ZONE_LBL = {refactor_hotspot:'Hotspot', healthy_spine:'Healthy', local_fri
   normal:'Normal', zombie:'Zombie'};
 const KIND_LBL = {typed:'Typed Model', carrier:'Dict / Table Carrier', anchor:'Config Anchor'};
 const TAB_LBL = {
-  concepts:'Concepts', entrypoints:'Entrypoints', config:'Config', zombies:'Zombies'
+  concepts:'Concepts', entrypoints:'Entrypoints', config:'Config', zombies:'Zombies',
+  hygiene:'Hygiene'
 };
 const CFG_PRIO = {default_conflict:0, scattered:1, crystallized:2, centralized_raw:3};
 const ACRONYMS = new Set(['cli', 'env', 'api', 'dto', 'id', 'url']);
@@ -151,6 +152,23 @@ function filteredChartConcepts(){
 function filteredZombies(){
   const needle = state.search.trim().toLowerCase();
   return (data.concepts || []).filter(c => c.zone === 'zombie' && matchesSearch(c, needle));
+}
+function hygieneItems(){
+  const hyg = data.hygiene || {};
+  const clones = (hyg.clones || []).map(g => ({
+    kind:'clone', id:'clone:'+g.group_id, severity:g.severity, item:g,
+    text:(g.kind+' '+(g.block_kind||'')+' '+(g.sites||[]).map(
+      s=>s.file_path+' '+s.symbol).join(' ')).toLowerCase()
+  }));
+  const funcs = (hyg.oversized_functions || []).map(f => ({
+    kind:'func', id:'fn:'+f.function_id, severity:f.severity, item:f,
+    text:(f.qualname+' '+f.function_id+' '+f.file_path).toLowerCase()
+  }));
+  return [...clones, ...funcs];
+}
+function filteredHygiene(items){
+  const needle = state.search.trim().toLowerCase();
+  return needle ? items.filter(x => x.text.includes(needle)) : items;
 }
 function resolveSelectedId(chartItems, zombies){
   if(state.activeTab === 'zombies'){
@@ -285,7 +303,7 @@ function renderConceptRow(c, axes){
     c.friction_score.toFixed(1)+'</span><span class="mini-bar">'+barSegs+'</span></span></div>'+
     '</div>';
 }
-function renderTabContent(chartItems, zombies, eps, cfgs){
+function renderTabContent(chartItems, zombies, eps, cfgs, hygItems){
   const panel = $('tab-panel'), pane = $('list-pane');
   if(!panel) return;
   const savedTop = pane && typeof pane.scrollTop === 'number' ? pane.scrollTop : null;
@@ -293,6 +311,32 @@ function renderTabContent(chartItems, zombies, eps, cfgs){
     if(pane && savedTop !== null && typeof pane.scrollTop === 'number') pane.scrollTop = savedTop;
   };
   const openConcept = cid => selectConcept(cid, {resetDetailScroll:true});
+  const openHygiene = hid => { state.selectedHygieneId = hid; renderAll(); scrollDetailTop(); };
+  if(state.activeTab === 'hygiene'){
+    panel.innerHTML = hygItems.length ? hygItems.map(h => {
+      const sel = h.id === state.selectedHygieneId ? ' sel' : '';
+      const badge = '<span class="badge h-'+esc(h.severity)+'">'+
+        esc(formatLabel(h.severity))+'</span>';
+      if(h.kind === 'clone'){
+        const g = h.item, lbl = g.block_kind ? g.kind + ':' + g.block_kind : g.kind;
+        const first = (g.sites || [])[0];
+        const meta = (g.sites||[]).length+' sites \u00b7 '+g.exec_lines+'L'+
+          (first ? ' \u00b7 '+first.symbol : '');
+        return '<div class="concept-row'+sel+'" data-id="'+esc(h.id)+'"><div class="row-top">'+
+          '<span class="row-name">'+esc(lbl)+'</span>'+badge+'</div><div class="row-meta"><span>'+
+          esc(meta)+'</span><span>sim '+Number(g.similarity||1).toFixed(2)+'</span></div></div>';
+      }
+      const f = h.item;
+      return '<div class="concept-row'+sel+'" data-id="'+esc(h.id)+'"><div class="row-top">'+
+        '<span class="row-name">'+esc(f.qualname)+'</span>'+badge+
+        '</div><div class="row-meta"><span>'+
+        esc(f.file_path+':'+f.line)+'</span><span>'+f.non_data_lines+'L \u00b7 '+f.branches+
+        'br \u00b7 d'+f.max_depth+'</span></div></div>';
+    }).join('') : '<div class="sub">No implementation hygiene findings detected.</div>';
+    bindClickList(panel, '.concept-row', 'data-id', openHygiene);
+    restoreScroll();
+    return;
+  }
   if(state.activeTab === 'concepts' || state.activeTab === 'zombies'){
     panel.innerHTML = state.activeTab === 'concepts'
       ? (chartItems.length ? chartItems.map(c => renderConceptRow(c, activeAxes)).join('')
@@ -451,22 +495,64 @@ function renderDetail(c, axes){
     '<div class="sec-h">Reachable Entrypoints ('+epCnt+')</div><div>'+epChips+'</div>'+mdHtml;
   bindClickList(box, '.rel-item', 'data-target', jumpToConcept);
 }
-function renderTabs(conceptCount, epCount, cfgCount, zombieCount, totalZombies){
-  const counts = {concepts:conceptCount, entrypoints:epCount, config:cfgCount, zombies:zombieCount};
+function renderHygieneDetail(entry){
+  const box = $('detail');
+  if(!box) return;
+  if(!entry){
+    box.innerHTML = '<div class="detail-empty">No matching implementation hygiene item.</div>';
+    return;
+  }
+  const badge = '<span class="badge h-'+esc(entry.severity)+'">'+
+    esc(formatLabel(entry.severity))+'</span>';
+  if(entry.kind === 'clone'){
+    const g = entry.item, lbl = g.block_kind ? g.kind + ':' + g.block_kind : g.kind;
+    const sites = (g.sites || []).map(st =>
+      '<div class="site"><strong>'+esc(st.file_path)+':'+st.line+'-'+st.end_line+'</strong> '+
+      esc(st.symbol)+'<div class="sub">Module: '+esc(st.module_id)+' \u00b7 Exec lines: '+
+      st.exec_lines+'</div></div>'
+    ).join('');
+    box.innerHTML = '<div class="detail-head"><div><h2 style="margin:0;font-size:17px">'+
+      esc(lbl)+'</h2><div class="sub">'+esc(g.group_id)+'</div></div>'+badge+'</div>'+
+      '<div class="sub" style="margin:6px 0">Exec lines: <strong>'+g.exec_lines+
+      '</strong> \u00b7 AST nodes: '+g.ast_nodes+' \u00b7 Similarity: '+
+      Number(g.similarity||1).toFixed(2)+'</div><div class="sec-h">Clone Sites ('+
+      (g.sites||[]).length+')</div>'+sites;
+    return;
+  }
+  const f = entry.item;
+  box.innerHTML = '<div class="detail-head"><div><h2 style="margin:0;font-size:17px">'+
+    esc(f.qualname)+'</h2><div class="sub">'+esc(f.function_id)+'</div></div>'+badge+'</div>'+
+    '<div class="sub" style="margin:6px 0">Non-data lines: <strong>'+f.non_data_lines+
+    '</strong> \u00b7 Exec lines: '+f.exec_lines+' \u00b7 Raw lines: '+f.raw_lines+
+    ' \u00b7 Branches: <strong>'+f.branches+'</strong> \u00b7 Max depth: '+f.max_depth+'</div>'+
+    '<div class="sec-h">Location</div><div class="site"><strong>'+esc(f.file_path)+':'+
+    f.line+'-'+f.end_line+'</strong></div>';
+}
+function renderTabs(conceptCount, epCount, cfgCount, zombieCount, totalZombies, hygCount, totalHyg){
+  const counts = {concepts:conceptCount, entrypoints:epCount, config:cfgCount,
+    zombies:zombieCount, hygiene:hygCount};
   document.querySelectorAll('[data-tab]').forEach(btn => {
     const t = btn.getAttribute('data-tab'), active = state.activeTab === t;
     btn.textContent = (TAB_LBL[t] || formatLabel(t)) + ' (' + (counts[t] || 0) + ')';
     setClass(btn, 'active', active);
-    setClass(btn, 'is-empty', t === 'zombies' && totalZombies === 0);
+    setClass(btn, 'is-empty',
+      (t === 'zombies' && totalZombies === 0) || (t === 'hygiene' && totalHyg === 0));
     btn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
 }
-function renderDrawer(chartItems, zombies, eps, cfgs){
+function renderDrawer(chartItems, zombies, eps, cfgs, hygItems, totalHyg){
   const totalZombies = (data.concepts || []).filter(c => c.zone === 'zombie').length;
-  renderTabs(chartItems.length, eps.length, cfgs.length, zombies.length, totalZombies);
+  renderTabs(chartItems.length, eps.length, cfgs.length, zombies.length,
+    totalZombies, hygItems.length, totalHyg);
   setVisible($('tab-panel'), true, 'block');
   setVisible($('detail'), true, 'block');
-  renderTabContent(chartItems, zombies, eps, cfgs);
+  renderTabContent(chartItems, zombies, eps, cfgs, hygItems);
+  if(state.activeTab === 'hygiene'){
+    const selHyg = hygItems.find(h => h.id === state.selectedHygieneId) || hygItems[0] || null;
+    state.selectedHygieneId = selHyg ? selHyg.id : null;
+    renderHygieneDetail(selHyg);
+    return;
+  }
   const selected = state.selectedId ? conceptsById.get(state.selectedId) : null;
   renderDetail(selected, activeAxes);
 }
@@ -474,6 +560,8 @@ function renderAll(){
   const needle = state.search.trim().toLowerCase();
   const chartItems = filteredChartConcepts();
   const zombies = filteredZombies();
+  const allHyg = hygieneItems();
+  const hygItems = filteredHygiene(allHyg);
   const eps = (data.entrypoints || []).filter(ep => matchesEpSearch(ep, needle));
   const cfgs = (data.config_ingress || []).filter(ci => matchesCfgSearch(ci, needle));
   const prevSel = state.selectedId;
@@ -481,7 +569,7 @@ function renderAll(){
   renderLegend(activeAxes);
   renderQuadPills();
   renderChart(chartItems, activeAxes);
-  renderDrawer(chartItems, zombies, eps, cfgs);
+  renderDrawer(chartItems, zombies, eps, cfgs, hygItems, allHyg.length);
   if(state.selectedId !== prevSel) scrollDetailTop();
 }
 function applySplitPct(rawPct){

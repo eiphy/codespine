@@ -1042,11 +1042,11 @@
           "actual": "present",
           "assertion_kind": "tag",
           "case_id": "pair_schema_churn_tp_fp",
-          "concept": "normalize_quotes",
+          "concept": "QuoteEvent",
           "expect": "present",
           "match_by": "shell_name",
           "passed": true,
-          "rationale": "select(col('px').alias('price'), 'qty') drops the original column name.",
+          "rationale": "Cross-shell dataclass mapping px -> price produces a deterministic FieldMapFact SCHEMA_CHURN signal.",
           "status": "active",
           "target": "SCHEMA_CHURN"
         },
@@ -1058,15 +1058,15 @@
           "expect": "absent",
           "match_by": "shell_name",
           "passed": true,
-          "rationale": "with_columns preserves original columns and must not trigger SCHEMA_CHURN.",
+          "rationale": "DataFrame select(col.alias), rename, and with_columns are relational operations and must not trigger SCHEMA_CHURN.",
           "status": "active",
           "target": "SCHEMA_CHURN"
         }
       ],
       "zone_counts": {
         "healthy_spine": 0,
-        "local_friction": 0,
-        "normal": 2,
+        "local_friction": 1,
+        "normal": 1,
         "refactor_hotspot": 0,
         "zombie": 0
       },

@@ -6,7 +6,6 @@ import ast
 from collections.abc import Callable, Sequence
 
 from codespine.ir.facts import AttrAccessFact, CarrierKind, FlowEdge, KeyAccessFact
-from codespine.parsers._python_aliases import extract_col_aliases as extract_col_aliases
 from codespine.parsers._python_types import dotted_name
 
 _SERIALIZATION_SINKS_2: frozenset[str] = frozenset(
@@ -642,21 +641,6 @@ def extract_dict_literal_ops(
         else:
             has_dyn = True
     return edges, tuple(str_keys), has_dyn
-
-
-def extract_dict_str_pairs(node: ast.AST) -> list[tuple[str, str]]:
-    """Extract `(str_key, str_val)` pairs from a dict literal."""
-
-    if not isinstance(node, ast.Dict):
-        return []
-    return [
-        (k.value, v.value)
-        for k, v in zip(node.keys, node.values, strict=True)
-        if isinstance(k, ast.Constant)
-        and isinstance(k.value, str)
-        and isinstance(v, ast.Constant)
-        and isinstance(v.value, str)
-    ]
 
 
 _MAPPING_LOOKUP_ATTRS: frozenset[str] = frozenset(

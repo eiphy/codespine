@@ -168,6 +168,8 @@ font-weight:600;white-space:nowrap}
 .q-local_friction{background:rgba(245,158,11,.16);color:var(--local)}
 .q-normal{background:rgba(100,116,139,.18);color:var(--normal)}
 .q-zombie{background:rgba(167,139,250,.16);color:var(--zombie)}
+.h-hard{background:rgba(239,68,68,.16);color:var(--hotspot)}
+.h-advisory{background:rgba(245,158,11,.16);color:var(--local)}
 .tag{display:inline-block;background:var(--chip);border:1px solid var(--border);
 border-radius:5px;padding:2px 7px;font-size:11px;margin:2px 4px 2px 0}
 .detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}

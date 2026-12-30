@@ -9,7 +9,9 @@ import pytest
 from codespine import AnalyzeOptions, analyze_paths, compare_reports
 from codespine.cli import build_parser, main
 
-RECOMMENDED_FAIL_ON = "new-hotspot,worse-hotspot,new-shadow,new-private-bypass"
+RECOMMENDED_FAIL_ON = (
+    "new-hotspot,worse-hotspot,new-shadow,new-private-bypass,new-exact-clone,new-oversized-func"
+)
 
 
 def _write_tree(base: Path, files: dict[str, str]) -> Path:

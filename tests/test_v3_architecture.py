@@ -556,10 +556,10 @@ def consume_payload(row):
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
     assert len(carriers) == 1
-    assert "SCHEMA_CHURN" in carriers[0].pattern_tags
-    assert all(
-        s.file_path.endswith(".py") for s in carriers[0].friction_sites if s.kind == "schema_churn"
-    )
+    assert all(sh.detail_kind == "table" for sh in carriers[0].shells)
+    assert "SCHEMA_CHURN" not in carriers[0].pattern_tags
+    assert carriers[0].friction_breakdown.schema_churn == 0.0
+    assert all(s.file_path.endswith(".py") for c in report.concepts for s in c.friction_sites)
 
     # P2 #5: Strict lossless IR 2 roundtrip even with high-precision floats
     hi_prec = AnalysisReport(

@@ -325,6 +325,23 @@ class ShowMarkdownRenderer:
                 }
                 for c in hotspots
             ],
+            "hygiene": {
+                "summary": report.hygiene.summary.to_dict(),
+                "clones": [
+                    {
+                        **g.to_dict(),
+                        "sites": [
+                            {**st.to_dict(), "file_path": _rel_path(st.file_path, roots)}
+                            for st in g.sites
+                        ],
+                    }
+                    for g in report.hygiene.clones[:limit]
+                ],
+                "oversized_functions": [
+                    {**fn.to_dict(), "file_path": _rel_path(fn.file_path, roots)}
+                    for fn in report.hygiene.oversized_functions[:limit]
+                ],
+            },
         }
         return json.dumps(overview_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
@@ -337,9 +354,21 @@ class ShowMarkdownRenderer:
     ) -> str:
         s = report.stats
         zc = report.summary.zone_counts
-        debt = report.health.representation_debt if report.health is not None else 0.0
-        debt_per_module = report.health.debt_per_module if report.health is not None else 0.0
-        suppressed = report.health.suppressed_count if report.health is not None else 0
+        h = report.health
+        debt = h.representation_debt if h is not None else 0.0
+        hygiene_debt = h.hygiene_debt if h is not None else report.hygiene.summary.hygiene_debt
+        total_debt = (
+            h.total_debt if (h is not None and (h.total_debt or h.hygiene_debt))
+            else round(debt + hygiene_debt, 2)
+        )
+        debt_per_module = h.debt_per_module if h is not None else 0.0
+        total_dpm = (
+            h.total_debt_per_module
+            if (h is not None and (h.total_debt_per_module or h.hygiene_debt))
+            else debt_per_module
+        )
+        suppressed = h.suppressed_count if h is not None else 0
+        hs = report.hygiene.summary
         sections: list[str] = [
             "\n".join(
                 [
@@ -347,14 +376,20 @@ class ShowMarkdownRenderer:
                     "",
                     (
                         f"Health: {s.module_count} modules, {s.concept_count} concepts, "
-                        f"representation_debt={debt:.2f}, "
+                        f"total_debt={total_debt:.2f} "
+                        f"(representation_debt={debt:.2f}, hygiene_debt={hygiene_debt:.2f}), "
                         f"debt_per_module={debt_per_module:.2f}, "
+                        f"total_debt_per_module={total_dpm:.2f}, "
                         f"hotspots={zc.get('refactor_hotspot', 0)}, "
                         f"healthy_spine={zc.get('healthy_spine', 0)}, "
                         f"local_friction={zc.get('local_friction', 0)}, "
                         f"normal={zc.get('normal', 0)}, "
                         f"zombie={zc.get('zombie', 0)}, "
-                        f"suppressed={suppressed}"
+                        f"suppressed={suppressed}, "
+                        f"exact_clones={hs.exact_clone_count}, "
+                        f"structural_clones={hs.structural_clone_count}, "
+                        f"oversized_funcs={hs.oversized_function_count} "
+                        f"({hs.severe_oversized_count} severe)"
                     ),
                 ]
             )
@@ -436,6 +471,40 @@ class ShowMarkdownRenderer:
             if len(hotspots) > limit:
                 hs_lines.append(f"- _... and {len(hotspots) - limit} more hotspots._")
             sections.append("\n".join(hs_lines))
+
+        hyg = report.hygiene
+        if hyg.clones or hyg.oversized_functions:
+            hyg_lines = [
+                f"## Hygiene Summary (debt={hyg.summary.hygiene_debt:.2f}, "
+                f"clones={len(hyg.clones)}, oversized={len(hyg.oversized_functions)})",
+                "",
+            ]
+            for grp in hyg.clones[:limit]:
+                sites_txt = ", ".join(
+                    f"`{_rel_path(st.file_path, roots)}:{st.line}` (`{st.symbol}`)"
+                    for st in grp.sites[:3]
+                )
+                if len(grp.sites) > 3:
+                    sites_txt += f" (+{len(grp.sites) - 3} more)"
+                kind_lbl = f"{grp.kind}:{grp.block_kind}" if grp.block_kind else grp.kind
+                hyg_lines.append(
+                    f"- **[{grp.severity}] `{kind_lbl}`** ({grp.exec_lines}L, "
+                    f"sim={grp.similarity:.2f}): {sites_txt}"
+                )
+            if len(hyg.clones) > limit:
+                hyg_lines.append(f"- _... and {len(hyg.clones) - limit} more clone groups._")
+            for fn in hyg.oversized_functions[:limit]:
+                loc = f"{_rel_path(fn.file_path, roots)}:{fn.line}"
+                hyg_lines.append(
+                    f"- **[{fn.severity}] `{fn.qualname}`** at `{loc}` — "
+                    f"{fn.non_data_lines} non-data lines, {fn.branches} branches, "
+                    f"depth={fn.max_depth}"
+                )
+            if len(hyg.oversized_functions) > limit:
+                hyg_lines.append(
+                    f"- _... and {len(hyg.oversized_functions) - limit} more oversized functions._"
+                )
+            sections.append("\n".join(hyg_lines))
 
         return "\n\n".join(sections) + "\n"
 

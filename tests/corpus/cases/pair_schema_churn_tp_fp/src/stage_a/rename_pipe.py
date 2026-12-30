@@ -1,10 +1,24 @@
-from stage_b.consume import consume_quotes
+from dataclasses import dataclass
+
+from stage_b.consume import MarketQuote
 
 
-def col(name: str):
-    return name
+@dataclass
+class QuoteEvent:
+    event_id: str
+    symbol: str
+    venue_code: str
+    qty: float
+    px: float
+    quote_ts: int
 
 
-def normalize_quotes(df):
-    out = df.select(col("px").alias("price"), col("qty"), col("venue_code"))
-    return consume_quotes(out)
+def normalize_quotes(raw: QuoteEvent) -> MarketQuote:
+    return MarketQuote(
+        event_id=raw.event_id,
+        symbol=raw.symbol,
+        venue_code=raw.venue_code,
+        qty=raw.qty,
+        price=raw.px,
+        quote_ts=raw.quote_ts,
+    )

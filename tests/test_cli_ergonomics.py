@@ -194,6 +194,8 @@ def test_recommended_fail_on_preset_and_check_parser_help() -> None:
         "worse-hotspot",
         "new-shadow",
         "new-private-bypass",
+        "new-exact-clone",
+        "new-oversized-func",
     )
     assert parse_fail_on_rules("recommended") == RECOMMENDED_GATE_RULES
     assert parse_fail_on_rules("new-shadow,recommended,debt-increase") == (
@@ -201,6 +203,8 @@ def test_recommended_fail_on_preset_and_check_parser_help() -> None:
         "new-hotspot",
         "worse-hotspot",
         "new-private-bypass",
+        "new-exact-clone",
+        "new-oversized-func",
         "debt-increase",
     )
     with pytest.raises(GateRuleError) as exc_info:
@@ -678,7 +682,7 @@ def test_cli_version_flag_matches_package_version(
 ) -> None:
     import codespine
 
-    assert codespine.__version__ == "0.1.5"
+    assert codespine.__version__ == "0.2.0"
     for flag in ("--version", "-V"):
         rc = main([flag])
         assert rc == 0

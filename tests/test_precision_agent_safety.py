@@ -249,8 +249,9 @@ def load(root: Path) -> str:
 
     report_dict = json.loads(report.to_json())
     report_dict.pop("scope_warnings")
+    report_dict.pop("hygiene")
     old_report = AnalysisReport.from_dict(report_dict)
-    assert old_report.schema_version == "codespine-report/v4"
+    assert old_report.schema_version == "codespine-report/v5"
     assert old_report.scope_warnings == ()
     assert CodeFacts.from_json(facts.to_json()) == facts
     assert AnalysisReport.from_json(report.to_json()) == report

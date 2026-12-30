@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from codespine.ir.diff import DiffReport
+from codespine.ir.diff import (
+    CloneGroupDiff,
+    DiffReport,
+    OversizedFunctionDelta,
+)
 
 
 def _estimate_tokens(text: str) -> int:
@@ -18,33 +22,90 @@ def _format_signed(value: float, *, decimals: int = 2) -> str:
     return f"{sign}{value:.{decimals}f}"
 
 
+def _health_totals(report: DiffReport) -> tuple[float, float, float, float, float]:
+    hb = report.health_before
+    ha = report.health_after
+    before_total = (
+        hb.total_debt
+        if (hb.total_debt or hb.hygiene_debt)
+        else round(hb.representation_debt + hb.hygiene_debt, 2)
+    )
+    after_total = (
+        ha.total_debt
+        if (ha.total_debt or ha.hygiene_debt)
+        else round(ha.representation_debt + ha.hygiene_debt, 2)
+    )
+    total_delta = (
+        report.total_debt_delta
+        if (report.total_debt_delta or report.hygiene_debt_delta)
+        else round(after_total - before_total, 2)
+    )
+    before_dpm = (
+        hb.total_debt_per_module
+        if (hb.total_debt_per_module or hb.hygiene_debt)
+        else hb.debt_per_module
+    )
+    after_dpm = (
+        ha.total_debt_per_module
+        if (ha.total_debt_per_module or ha.hygiene_debt)
+        else ha.debt_per_module
+    )
+    return before_total, after_total, total_delta, before_dpm, after_dpm
+
+
 def format_diff_headline(report: DiffReport, *, prefix: str = "codespine diff") -> str:
     """Format the compact single-line status headline for DiffReport."""
 
     status = "PASS" if report.gate_passed else "FAIL"
     hb = report.health_before
     ha = report.health_after
-    dpm_delta = round(ha.debt_per_module - hb.debt_per_module, 2)
-    resolved_suffix = (
-        f" ({len(report.resolved_friction_sites)} resolved)"
-        if report.resolved_friction_sites
-        else ""
+    before_total, after_total, total_delta, before_dpm, after_dpm = _health_totals(report)
+    dpm_delta = round(after_dpm - before_dpm, 2)
+
+    hd = report.hygiene_diff
+    hard_hyg = (
+        sum(1 for c in hd.new_clones if c.severity == "hard")
+        + sum(1 for c in hd.worsened_clones if c.severity == "hard")
+        + sum(1 for f in hd.new_oversized if f.head_severity == "hard")
+        + sum(1 for f in hd.worsened_oversized if f.head_severity == "hard")
     )
+    adv_hyg = (
+        sum(1 for c in hd.new_clones if c.severity == "advisory")
+        + sum(1 for c in hd.worsened_clones if c.severity == "advisory")
+        + sum(1 for f in hd.new_oversized if f.head_severity == "advisory")
+        + sum(1 for f in hd.worsened_oversized if f.head_severity == "advisory")
+    )
+    hyg_parts: list[str] = []
+    if hard_hyg:
+        hyg_parts.append(f"{hard_hyg} hard hygiene")
+    if adv_hyg:
+        hyg_parts.append(f"{adv_hyg} advisory")
+    hyg_suffix = f" ({', '.join(hyg_parts)})" if hyg_parts else ""
+
+    total_resolved = (
+        len(report.resolved_friction_sites) + hd.resolved_clone_count + len(hd.resolved_oversized)
+    )
+    resolved_suffix = f" ({total_resolved} resolved)" if total_resolved else ""
     return (
         f"{prefix}: {status} | "
-        f"debt {hb.representation_debt:.2f} -> {ha.representation_debt:.2f} "
-        f"({_format_signed(report.debt_delta)}) | "
-        f"debt/mod {hb.debt_per_module:.2f} -> {ha.debt_per_module:.2f} "
-        f"({_format_signed(dpm_delta)}) | "
+        f"debt {before_total:.2f} -> {after_total:.2f} ({_format_signed(total_delta)}) "
+        f"[rep {_format_signed(report.debt_delta)}, "
+        f"hygiene {_format_signed(report.hygiene_debt_delta)}] | "
+        f"debt/mod {before_dpm:.2f} -> {after_dpm:.2f} ({_format_signed(dpm_delta)}) | "
         f"hotspots {hb.hotspot_count} -> {ha.hotspot_count} | "
-        f"{len(report.new_friction_sites)} new issues{resolved_suffix}"
+        f"{len(report.new_friction_sites)} new issues{hyg_suffix}{resolved_suffix}"
     )
 
 
 def _has_alerts_or_regressions(report: DiffReport) -> bool:
     if not report.gate_passed or report.failed_rules:
         return True
-    if report.debt_delta > 0.0 or report.weighted_friction_delta > 0.0:
+    if (
+        report.debt_delta > 0.0
+        or report.hygiene_debt_delta > 0.0
+        or report.total_debt_delta > 0.0
+        or report.weighted_friction_delta > 0.0
+    ):
         return True
     if report.health_after.hotspot_count > report.health_before.hotspot_count:
         return True
@@ -58,6 +119,9 @@ def _has_alerts_or_regressions(report: DiffReport) -> bool:
     if any(fd.delta > 0.0 for fd in report.friction_deltas):
         return True
     if report.new_friction_sites:
+        return True
+    hd = report.hygiene_diff
+    if hd.new_clones or hd.worsened_clones or hd.new_oversized or hd.worsened_oversized:
         return True
     if report.protected_contract_changes or report.new_zombies or report.new_suppressions:
         return True
@@ -166,6 +230,83 @@ def _section_new_zombies(report: DiffReport) -> list[str]:
     return lines
 
 
+def _format_clone_diff_line(clone: CloneGroupDiff, *, is_worsened: bool) -> str:
+    new_locs = ", ".join(
+        f"`{s.file_path}:{s.line}-{s.end_line}` (`{s.symbol}`)" for s in clone.new_sites[:4]
+    )
+    if len(clone.new_sites) > 4:
+        new_locs += f" (+{len(clone.new_sites) - 4} more)"
+    kind_lbl = f"{clone.kind}:{clone.block_kind}" if clone.block_kind else clone.kind
+    if is_worsened:
+        existing_locs = ", ".join(
+            f"`{s.file_path}:{s.line}-{s.end_line}` (`{s.symbol}`)"
+            for s in clone.existing_sites[:4]
+        )
+        if len(clone.existing_sites) > 4:
+            existing_locs += f" (+{len(clone.existing_sites) - 4} more)"
+        if new_locs and existing_locs:
+            return (
+                f"- **Added clone copy** (`{kind_lbl}`, {clone.exec_lines} exec lines, "
+                f"sim={clone.similarity:.2f}): new {new_locs}; reuse existing at {existing_locs}"
+            )
+        target_locs = new_locs or existing_locs
+        return (
+            f"- **Escalated clone** (`{kind_lbl}`, {clone.exec_lines} exec lines, "
+            f"sim={clone.similarity:.2f}): {target_locs}"
+        )
+    return (
+        f"- **New clone** (`{kind_lbl}`, {clone.exec_lines} exec lines, "
+        f"sim={clone.similarity:.2f}): {new_locs}"
+    )
+
+
+def _format_oversized_delta_line(delta: OversizedFunctionDelta, *, is_worsened: bool) -> str:
+    if is_worsened:
+        return (
+            f"- **Grown oversized function** `{delta.file_path}:{delta.line}` "
+            f"(`{delta.qualname}`): {delta.base_non_data_lines} -> {delta.head_non_data_lines} "
+            f"({delta.line_delta:+d}) non-data lines, "
+            f"{delta.base_branches} -> {delta.head_branches} branches, depth={delta.max_depth}"
+        )
+    return (
+        f"- **Oversized function** `{delta.file_path}:{delta.line}` (`{delta.qualname}`): "
+        f"{delta.head_non_data_lines} non-data lines, {delta.head_branches} branches, "
+        f"depth={delta.max_depth}"
+    )
+
+
+def _collect_hygiene_lines(report: DiffReport, *, severity: str) -> list[str]:
+    hd = report.hygiene_diff
+    lines: list[str] = []
+    for c in hd.new_clones:
+        if c.severity == severity:
+            lines.append(_format_clone_diff_line(c, is_worsened=False))
+    for c in hd.worsened_clones:
+        if c.severity == severity:
+            lines.append(_format_clone_diff_line(c, is_worsened=True))
+    for f in hd.new_oversized:
+        if f.head_severity == severity:
+            lines.append(_format_oversized_delta_line(f, is_worsened=False))
+    for f in hd.worsened_oversized:
+        if f.head_severity == severity:
+            lines.append(_format_oversized_delta_line(f, is_worsened=True))
+    return lines
+
+
+def _section_hygiene_findings(report: DiffReport) -> list[str]:
+    items = _collect_hygiene_lines(report, severity="hard")
+    if not items:
+        return []
+    return ["## Hygiene Findings", "", *items]
+
+
+def _section_review_advisories(report: DiffReport) -> list[str]:
+    items = _collect_hygiene_lines(report, severity="advisory")
+    if not items:
+        return []
+    return ["## Review Advisories (non-blocking)", "", *items]
+
+
 def _section_other_changes(report: DiffReport) -> list[str]:
     items: list[str] = []
     if report.moved_concepts:
@@ -176,6 +317,26 @@ def _section_other_changes(report: DiffReport) -> list[str]:
             )
     if report.resolved_friction_sites:
         items.append(f"- **Resolved friction sites**: {len(report.resolved_friction_sites)}")
+    hd = report.hygiene_diff
+    if hd.resolved_clone_count:
+        items.append(f"- **Resolved clones**: {hd.resolved_clone_count}")
+    if hd.resolved_oversized:
+        names = ", ".join(f"`{fn.qualname}`" for fn in hd.resolved_oversized[:6])
+        extra = (
+            f" (+{len(hd.resolved_oversized) - 6} more)"
+            if len(hd.resolved_oversized) > 6
+            else ""
+        )
+        items.append(
+            f"- **Resolved oversized functions ({len(hd.resolved_oversized)})**: {names}{extra}"
+        )
+    if hd.improved_oversized:
+        items.append(
+            "- **Slimmed oversized functions**: "
+            + ", ".join(
+                f"`{fn.qualname}` ({fn.line_delta:+d}L)" for fn in hd.improved_oversized[:6]
+            )
+        )
     improved = [fd for fd in report.friction_deltas if fd.delta < 0.0]
     if improved:
         items.append(
@@ -229,9 +390,11 @@ class DiffMarkdownRenderer:
         priority_sections = [
             _section_gate_failures(report),
             _section_new_and_worsened(report),
+            _section_hygiene_findings(report),
             _section_protected_contracts(report),
             _section_new_suppressions(report),
             _section_new_zombies(report),
+            _section_review_advisories(report),
             _section_other_changes(report),
         ]
 

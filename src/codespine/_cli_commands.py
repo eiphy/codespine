@@ -211,6 +211,9 @@ def run_check(args: argparse.Namespace) -> int:
             no_config=bool(args.no_config),
             ignore_components=bool(args.ignore_components),
         )
+        active_cfg = load_config(
+            targets, config_path=options.config_path, no_config=options.no_config
+        )
         _facts, report = analyze_paths(targets, options)
     except (GateRuleError, ConfigError, TargetPathError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -225,7 +228,12 @@ def run_check(args: argparse.Namespace) -> int:
     try:
         base_ref, display_label = resolve_git_base_ref(tuple(targets), args.base)
         base_report = resolve_git_base_report(targets, base_ref, options)
-        diff_report = compare_reports(base_report, report, fail_on=fail_on_rules)
+        diff_report = compare_reports(
+            base_report,
+            report,
+            fail_on=fail_on_rules,
+            growth_delta_lines=active_cfg.hygiene.growth_delta_lines,
+        )
     except (
         GitSnapshotError,
         GateRuleError,

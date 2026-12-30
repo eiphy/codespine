@@ -11,6 +11,8 @@ CANONICAL_GATE_RULES: tuple[str, ...] = (
     "worse-hotspot",
     "new-shadow",
     "new-private-bypass",
+    "new-exact-clone",
+    "new-oversized-func",
     "debt-increase",
 )
 RECOMMENDED_GATE_RULES: tuple[str, ...] = (
@@ -18,6 +20,8 @@ RECOMMENDED_GATE_RULES: tuple[str, ...] = (
     "worse-hotspot",
     "new-shadow",
     "new-private-bypass",
+    "new-exact-clone",
+    "new-oversized-func",
 )
 VALID_GATE_TOKENS: frozenset[str] = frozenset((*CANONICAL_GATE_RULES, "recommended", "any"))
 _VALID_RULES_DISPLAY = ", ".join((*CANONICAL_GATE_RULES, "recommended", "any"))
@@ -93,8 +97,18 @@ def _rule_triggered(rule: str, report: DiffReport) -> bool:
         return any(site.kind == "parallel_shadow" for site in report.new_friction_sites)
     if rule == "new-private-bypass":
         return any(site.kind == "private_bypass" for site in report.new_friction_sites)
+    if rule == "new-exact-clone":
+        hd = report.hygiene_diff
+        return any(c.severity == "hard" for c in hd.new_clones) or any(
+            c.severity == "hard" for c in hd.worsened_clones
+        )
+    if rule == "new-oversized-func":
+        hd = report.hygiene_diff
+        return any(f.head_severity == "hard" for f in hd.new_oversized) or any(
+            f.head_severity == "hard" for f in hd.worsened_oversized
+        )
     if rule == "debt-increase":
-        return report.debt_delta > 0.0
+        return report.total_debt_delta > 0.0
     raise GateRuleError(f"Unsupported evaluated rule {rule!r}")
 
 

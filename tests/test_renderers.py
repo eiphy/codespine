@@ -362,6 +362,7 @@ def test_html_renderer_offline_xss_safe_and_workbench_structure() -> None:
     assert "data-tab='entrypoints'" in rendered
     assert "data-tab='config'" in rendered
     assert "data-tab='zombies'" in rendered
+    assert "data-tab='hygiene'" in rendered
     assert "ResizeObserver" in rendered
     assert "Split Identity" in rendered
     assert "Contract Leak" in rendered
@@ -569,7 +570,7 @@ const quadPills = ['local_friction', 'refactor_hotspot', 'healthy_spine', 'norma
   b.setAttribute('data-quad', q);
   return b;
 });
-const tabBtns = ['concepts', 'entrypoints', 'config', 'zombies'].map(t => {
+const tabBtns = ['concepts', 'entrypoints', 'config', 'zombies', 'hygiene'].map(t => {
   const b = makeEl('tab-' + t);
   b.setAttribute('data-tab', t);
   return b;
@@ -885,6 +886,7 @@ out.emptyChartSvg = getEl('chart').innerHTML;
         "entrypoints": "Entrypoints (1)",
         "config": "Config (1)",
         "zombies": "Zombies (1)",
+        "hygiene": "Hygiene (0)",
     }
 
     chart_svg = str(res["chartSvg"])

@@ -101,12 +101,6 @@ class _ClusterState:
         default_factory=lambda: defaultdict(list)
     )
     carrier_merged_roots: set[str] = field(default_factory=set)
-    carrier_rename_pairs: dict[str, list[tuple[str, str]]] = field(
-        default_factory=lambda: defaultdict(list)
-    )
-    carrier_rename_sites: dict[str, list[ClusterSite]] = field(
-        default_factory=lambda: defaultdict(list)
-    )
 
     def to_shell_id(self, ref: str, mod: ModuleFacts) -> str | None:
         return resolve_type_ref(
@@ -668,9 +662,6 @@ def _record_carrier_member_reach(
     for vn in m.var_names:
         if vn not in IGNORED_ALIASES:
             state.alias_counts[target_root][vn] += 1
-    for pair, site in m.renames:
-        state.carrier_rename_pairs[target_root].append(pair)
-        state.carrier_rename_sites[target_root].append(site)
     if (
         not state.mod_is_test_map[m.mod.module_id]
         and m.mod.module_id not in state.shell_mods_map[target_root]
@@ -718,13 +709,9 @@ def _merge_matched_carriers(
             unmerged.append(c_group)
             continue
         if not any(_is_external_carrier_member(state, m, matched_root) for m in c_group):
-            for m in c_group:
-                if is_mapping:
+            if is_mapping:
+                for m in c_group:
                     _record_carrier_member_reach(state, m, matched_root, add_consumer=True)
-                else:
-                    for pair, site in m.renames:
-                        state.carrier_rename_pairs[matched_root].append(pair)
-                        state.carrier_rename_sites[matched_root].append(site)
             continue
         if is_mapping and _is_derived_mapping_group(
             state, c_group, matched_root, fn_typed_roots, fn_constructed_roots

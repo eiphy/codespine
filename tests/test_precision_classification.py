@@ -30,7 +30,7 @@ def _by_shell(report: AnalysisReport, name: str) -> DataConcept | None:
     )
 
 
-def test_a2_only_true_column_replacements_count_as_renames(tmp_path: Path) -> None:
+def test_a2_table_column_aliases_and_renames_emit_no_rename_facts(tmp_path: Path) -> None:
     sample = tmp_path / "frames.py"
     sample.write_text(
         """
@@ -40,20 +40,24 @@ def transform(df):
     added = df.with_columns(col("close").alias("close_ma"))
     copied = df.select(col("ts"), col("ts").alias("ts_copy"))
     temp = df.select(col("__tmp").alias("value"), col("raw").alias("__scratch"))
-    renamed = df.select(col("px").alias("price"), "qty")
+    selected = df.select(col("px").alias("price"), "qty")
+    renamed = selected.rename({"px": "price"})
     return added, copied, temp, renamed
 """,
         encoding="utf-8",
     )
     mod, err = PythonAstExtractor().extract_file(sample, module_id="frames", package_id="frames")
     assert err is None and mod is not None
-    renames = {(r.old_key, r.new_key) for fn in mod.functions for r in fn.renames}
-    # False positives gone: additive, copied, and `__` temporary aliases are not renames.
-    assert ("close", "close_ma") not in renames
-    assert ("ts", "ts_copy") not in renames
-    assert ("__tmp", "value") not in renames and ("raw", "__scratch") not in renames
-    # True positive kept: a select alias that drops the original column is a rename.
-    assert renames == {("px", "price")}
+    renames = [(r.old_key, r.new_key) for fn in mod.functions for r in fn.renames]
+    assert renames == []
+    table_keys = {
+        k
+        for fn in mod.functions
+        for ka in fn.key_accesses
+        if ka.carrier_kind == "table"
+        for k in ka.keys
+    }
+    assert {"close", "ts", "px", "qty"} <= table_keys
 
 
 def test_a3a_data_requires_marker_or_pure_fields(tmp_path: Path) -> None:
@@ -282,7 +286,15 @@ def transform(df, other):
     mod, err = PythonAstExtractor().extract_file(sample, module_id="chained", package_id="chained")
     assert err is None and mod is not None
     renames = [(r.old_key, r.new_key) for fn in mod.functions for r in fn.renames]
-    assert renames == [("px", "price")]
+    assert renames == []
+    df_keys = {
+        k
+        for fn in mod.functions
+        for ka in fn.key_accesses
+        if ka.carrier_kind == "table" and ka.var_name == "df"
+        for k in ka.keys
+    }
+    assert {"ts", "id", "px", "qty"} <= df_keys
 
 
 def test_marked_base_subclass_with_own_field_and_helper_promotes_to_data(tmp_path: Path) -> None:

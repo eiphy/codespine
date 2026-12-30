@@ -39,12 +39,32 @@ def _format_overview(report: AnalysisReport) -> str:
         f"| Zombie Candidates | {zc.get('zombie', 0)} |",
     ]
     if health is not None:
+        hygiene_debt = health.hygiene_debt
+        total_debt = (
+            health.total_debt
+            if (health.total_debt or health.hygiene_debt)
+            else round(health.representation_debt + hygiene_debt, 2)
+        )
+        total_dpm = (
+            health.total_debt_per_module
+            if (health.total_debt_per_module or health.hygiene_debt)
+            else health.debt_per_module
+        )
         lines.extend(
             [
                 f"| Representation Debt | {health.representation_debt:.2f} |",
+                f"| Hygiene Debt | {hygiene_debt:.2f} |",
+                f"| Total Debt | {total_debt:.2f} |",
                 f"| Debt per Module | {health.debt_per_module:.2f} |",
+                f"| Total Debt / Module | {total_dpm:.2f} |",
                 f"| Weighted Mean Friction | {health.weighted_mean_friction:.2f} |",
                 f"| Suppressed Concepts | {health.suppressed_count} |",
+                f"| Exact Clones | {health.exact_clone_count} |",
+                f"| Structural / Near Clones | {health.structural_clone_count} |",
+                (
+                    f"| Oversized Functions | {health.oversized_function_count} "
+                    f"({health.severe_oversized_count} severe) |"
+                ),
             ]
         )
     if report.scope_warnings:
@@ -310,6 +330,63 @@ def _format_suppressed_findings(concepts: list[DataConcept], *, limit: int) -> s
     return "\n".join(lines)
 
 
+def _format_hygiene_section(report: AnalysisReport, *, limit: int) -> str:
+    hyg = report.hygiene
+    if not hyg.clones and not hyg.oversized_functions:
+        return ""
+    lines = [
+        "## Implementation Hygiene",
+        "",
+        (
+            f"_Hygiene debt: `{hyg.summary.hygiene_debt:.2f}` | "
+            f"exact clones: `{hyg.summary.exact_clone_count}` | "
+            f"structural/near clones: `{hyg.summary.structural_clone_count}` | "
+            f"oversized functions: `{hyg.summary.oversized_function_count}` "
+            f"(`{hyg.summary.severe_oversized_count}` severe)_"
+        ),
+    ]
+    if hyg.clones:
+        lines.extend(
+            [
+                "",
+                "| Kind | Severity | Lines | Sim | Sites |",
+                "| --- | --- | ---: | ---: | --- |",
+            ]
+        )
+        for grp in hyg.clones[:limit]:
+            kind_lbl = f"{grp.kind}:{grp.block_kind}" if grp.block_kind else grp.kind
+            sites_str = ", ".join(
+                f"`{st.file_path}:{st.line}` (`{st.symbol}`)" for st in grp.sites[:3]
+            )
+            if len(grp.sites) > 3:
+                sites_str += f" (+{len(grp.sites) - 3})"
+            lines.append(
+                f"| `{kind_lbl}` | `{grp.severity}` | {grp.exec_lines} | "
+                f"{grp.similarity:.2f} | {sites_str} |"
+            )
+        if len(hyg.clones) > limit:
+            lines.append(f"\n_Omitted {len(hyg.clones) - limit} clone groups due to budget._")
+    if hyg.oversized_functions:
+        lines.extend(
+            [
+                "",
+                "| Function | Severity | Non-Data Lines | Branches | Max Depth | Location |",
+                "| --- | --- | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for fn in hyg.oversized_functions[:limit]:
+            lines.append(
+                f"| `{fn.qualname}` | `{fn.severity}` | {fn.non_data_lines} | "
+                f"{fn.branches} | {fn.max_depth} | `{fn.file_path}:{fn.line}` |"
+            )
+        if len(hyg.oversized_functions) > limit:
+            lines.append(
+                f"\n_Omitted {len(hyg.oversized_functions) - limit} oversized functions "
+                "due to budget._"
+            )
+    return "\n".join(lines)
+
+
 def _format_parse_errors(report: AnalysisReport, *, limit: int = 5) -> str:
     if not report.parse_errors:
         return ""
@@ -347,6 +424,7 @@ class MarkdownRenderer:
         zombie_section = _format_zombies(zombies, limit=min(10, len(zombies)) or 1)
         suppressed_concepts = [c for c in report.concepts if c.suppressions]
         suppressed_section = _format_suppressed_findings(suppressed_concepts, limit=20)
+        hygiene_section = _format_hygiene_section(report, limit=10)
         err_section = _format_parse_errors(report)
 
         if (
@@ -357,8 +435,11 @@ class MarkdownRenderer:
             healthy_section = _format_healthy_zone(healthy, limit=min(3, len(healthy)) or 1)
             zombie_section = _format_zombies(zombies, limit=min(3, len(zombies)) or 1)
             suppressed_section = _format_suppressed_findings(suppressed_concepts, limit=5)
+            hygiene_section = _format_hygiene_section(report, limit=4)
 
         tail_parts = [healthy_section, zombie_section, suppressed_section]
+        if hygiene_section:
+            tail_parts.append(hygiene_section)
         if err_section:
             tail_parts.append(err_section)
         fixed_tail = "\n\n".join(tail_parts)

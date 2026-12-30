@@ -10,6 +10,7 @@ from pathlib import Path
 
 from codespine.analysis import (
     analyze_entrypoints_and_config,
+    analyze_hygiene,
     cluster_concepts,
     score_concepts,
 )
@@ -32,6 +33,7 @@ from codespine.ir.facts import (
     assign_component_hierarchy,
     match_component_boundary,
 )
+from codespine.ir.health import compute_health_summary
 from codespine.ir.report import AnalysisReport, ComponentMode
 from codespine.parsers import FactExtractor, default_extractors
 
@@ -474,4 +476,19 @@ def analyze_paths(
         component_mode=component_mode,
         warnings_sink=scope_warnings,
     )
-    return facts, replace(report, scope_warnings=tuple(dict.fromkeys(scope_warnings)))
+    hygiene = analyze_hygiene(
+        discovered,
+        config=effective_config.hygiene,
+        base_dir=effective_config.base_dir,
+    )
+    updated_health = compute_health_summary(
+        report.concepts,
+        module_count=report.stats.module_count,
+        hygiene=hygiene.summary,
+    )
+    return facts, replace(
+        report,
+        health=updated_health,
+        hygiene=hygiene,
+        scope_warnings=tuple(dict.fromkeys(scope_warnings)),
+    )

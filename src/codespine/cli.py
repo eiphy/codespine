@@ -21,7 +21,7 @@ from codespine._cli_commands import (
 )
 from codespine._git_snapshot import GitSnapshotError
 from codespine.compare import GateRuleError, compare_reports, parse_fail_on_rules
-from codespine.config import ConfigError, write_init_config
+from codespine.config import ConfigError, load_config, write_init_config
 from codespine.discovery import TargetPathError
 from codespine.ir.report import AnalysisReport, DataConcept
 from codespine.pipeline import AnalyzeOptions, analyze_paths
@@ -35,8 +35,10 @@ from codespine.renderers import (
 
 _FAIL_ON_HELP = (
     "Comma-separated gate rules (new-hotspot, worse-hotspot, new-shadow, "
-    "new-private-bypass, debt-increase, recommended, any; recommended expands to "
-    "new-hotspot,worse-hotspot,new-shadow,new-private-bypass)."
+    "new-private-bypass, new-exact-clone, new-oversized-func, debt-increase, "
+    "recommended, any; recommended expands to "
+    "new-hotspot,worse-hotspot,new-shadow,new-private-bypass,"
+    "new-exact-clone,new-oversized-func)."
 )
 
 
@@ -165,7 +167,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff-json",
         type=Path,
         default=None,
-        help="Output path for DiffReport (`codespine-diff/v1`) JSON (with --baseline/--git-base).",
+        help="Output path for DiffReport (`codespine-diff/v2`) JSON (with --baseline/--git-base).",
     )
 
     show_p = subparsers.add_parser(
@@ -241,7 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff-json",
         type=Path,
         default=None,
-        help="Output path for DiffReport (`codespine-diff/v1`) JSON.",
+        help="Output path for DiffReport (`codespine-diff/v2`) JSON.",
     )
     _add_common_scan_args(
         check_p,
@@ -321,9 +323,14 @@ def format_terminal_summary(report: AnalysisReport, *, top: int) -> str:
     zc = report.summary.zone_counts
     health = report.health
     debt_suffix = (
-        f", representation_debt={health.representation_debt:.2f}, "
+        f", total_debt={health.total_debt:.2f} "
+        f"(representation_debt={health.representation_debt:.2f}, "
+        f"hygiene_debt={health.hygiene_debt:.2f}), "
         f"weighted_mean_friction={health.weighted_mean_friction:.2f}, "
-        f"suppressed={health.suppressed_count}"
+        f"suppressed={health.suppressed_count}, "
+        f"exact_clones={health.exact_clone_count}, "
+        f"structural_clones={health.structural_clone_count}, "
+        f"oversized_funcs={health.oversized_function_count}"
         if health is not None
         else ""
     )
@@ -368,6 +375,23 @@ def format_terminal_summary(report: AnalysisReport, *, top: int) -> str:
     lines.extend(_format_concept_rows(local_frictions, "Local Friction", top))
     lines.extend(_format_concept_rows(healthy, "Healthy Spines (Protected)", top))
     lines.extend(_format_concept_rows(zombies, "Zombie Model Candidates", top))
+    hyg = report.hygiene
+    if hyg.clones or hyg.oversized_functions:
+        lines.append(
+            f"\nImplementation Hygiene (debt={hyg.summary.hygiene_debt:.2f}, "
+            f"clones={len(hyg.clones)}, oversized={len(hyg.oversized_functions)}):"
+        )
+        for grp in hyg.clones[:top]:
+            sites_str = ", ".join(f"{s.file_path}:{s.line}" for s in grp.sites[:3])
+            lines.append(
+                f"  [{grp.severity}] {grp.kind} ({grp.exec_lines}L, sim={grp.similarity:.2f}): "
+                f"{sites_str}"
+            )
+        for fn in hyg.oversized_functions[:top]:
+            lines.append(
+                f"  [{fn.severity}] {fn.qualname} ({fn.file_path}:{fn.line}): "
+                f"{fn.non_data_lines}L, {fn.branches}br, depth={fn.max_depth}"
+            )
     return "\n".join(lines) + "\n"
 
 
@@ -452,6 +476,9 @@ def _run_analyze(args: argparse.Namespace) -> int:
             no_config=bool(args.no_config),
             ignore_components=bool(args.ignore_components),
         )
+        active_cfg = load_config(
+            targets, config_path=options.config_path, no_config=options.no_config
+        )
         facts, report = analyze_paths(targets, options)
     except (GateRuleError, ConfigError, TargetPathError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -471,7 +498,12 @@ def _run_analyze(args: argparse.Namespace) -> int:
             else:
                 assert args.git_base is not None
                 base_report = resolve_git_base_report(targets, args.git_base, options)
-            diff_report = compare_reports(base_report, report, fail_on=fail_on_rules)
+            diff_report = compare_reports(
+                base_report,
+                report,
+                fail_on=fail_on_rules,
+                growth_delta_lines=active_cfg.hygiene.growth_delta_lines,
+            )
         except (
             GitSnapshotError,
             ConfigError,
@@ -535,14 +567,16 @@ def _run_analyze(args: argparse.Namespace) -> int:
     else:
         s = report.stats
         zc = report.summary.zone_counts
+        hs = report.hygiene.summary
         sys.stdout.write(
             f"codespine analyzed {s.module_count} modules ({s.concept_count} concepts, "
             f"entrypoints={s.entrypoint_count}, config_inputs={s.config_input_count}, "
             f"excluded_non_data={s.excluded_non_data_types}, "
             f"hotspots={zc.get('refactor_hotspot', 0)}, healthy={zc.get('healthy_spine', 0)}, "
             f"local_friction={zc.get('local_friction', 0)}, normal={zc.get('normal', 0)}, "
-            f"zombies={zc.get('zombie', 0)}, parse_errors={s.parse_error_count}) -> "
-            f"{', '.join(written)}\n"
+            f"zombies={zc.get('zombie', 0)}, exact_clones={hs.exact_clone_count}, "
+            f"oversized_funcs={hs.oversized_function_count}, "
+            f"parse_errors={s.parse_error_count}) -> {', '.join(written)}\n"
         )
     return 0
 

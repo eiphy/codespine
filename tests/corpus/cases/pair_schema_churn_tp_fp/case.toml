@@ -1,17 +1,17 @@
 id = "pair_schema_churn_tp_fp"
-title = "SCHEMA_CHURN true positive column rename vs additive derive guard"
+title = "SCHEMA_CHURN cross-shell rename vs DataFrame table pipeline guard"
 category = "rule_pair"
-description = "Cross-module table pipeline replacing column px with price triggers SCHEMA_CHURN; additive derive stays clean."
+description = "Cross-shell dataclass attribute rename triggers SCHEMA_CHURN; DataFrame column alias, rename, and with_columns stay clean."
 inspired_by = "SCHEMA_CHURN rule"
 min_modules = 1
 
 [[tag_assertions]]
-concept = "normalize_quotes"
+concept = "QuoteEvent"
 match_by = "shell_name"
 tag = "SCHEMA_CHURN"
 expect = "present"
 status = "active"
-rationale = "select(col('px').alias('price'), 'qty') drops the original column name."
+rationale = "Cross-shell dataclass mapping px -> price produces a deterministic FieldMapFact SCHEMA_CHURN signal."
 
 [[tag_assertions]]
 concept = "augment_bars"
@@ -19,4 +19,4 @@ match_by = "shell_name"
 tag = "SCHEMA_CHURN"
 expect = "absent"
 status = "active"
-rationale = "with_columns preserves original columns and must not trigger SCHEMA_CHURN."
+rationale = "DataFrame select(col.alias), rename, and with_columns are relational operations and must not trigger SCHEMA_CHURN."

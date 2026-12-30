@@ -5,6 +5,7 @@ from __future__ import annotations
 from codespine.compare.diff import compare_reports
 from codespine.compare.gate import (
     CANONICAL_GATE_RULES,
+    RECOMMENDED_GATE_RULES,
     VALID_GATE_TOKENS,
     GateRuleError,
     evaluate_gate,
@@ -24,6 +25,7 @@ __all__ = [
     "ConceptMatchResult",
     "GateRuleError",
     "MatchedConceptPair",
+    "RECOMMENDED_GATE_RULES",
     "SiteMatchResult",
     "VALID_GATE_TOKENS",
     "compare_reports",

@@ -22,7 +22,6 @@ from codespine.analysis._models import (
     IGNORED_ALIASES,
     PARALLEL_MIN_NON_GENERIC_FIELDS,
     ClusterShell,
-    ClusterSite,
     ConceptCluster,
     UnionFind,
     build_serialization_qnames,
@@ -107,7 +106,6 @@ class WeakCarrierNode:
     var_names: set[str]
     keys: set[str]
     carrier_kind: str
-    renames: list[tuple[tuple[str, str], ClusterSite]]
     line: int
     written_keys: set[str] = field(default_factory=set)
     read_keys: set[str] = field(default_factory=set)
@@ -222,7 +220,6 @@ def extract_boundary_carrier_groups(
             var_write_lines: dict[str, dict[str, int]] = defaultdict(dict)
             var_kinds: dict[str, str] = {}
             var_lines: dict[str, int] = {}
-            var_renames: dict[str, list[tuple[tuple[str, str], ClusterSite]]] = defaultdict(list)
 
             for ka in fn.key_accesses:
                 if (fn.qualified_name, ka.var_name) in var_to_root:
@@ -240,21 +237,6 @@ def extract_boundary_carrier_groups(
                 var_lines.setdefault(ka.var_name, ka.line)
                 if ka.carrier_kind != "unknown":
                     var_kinds[ka.var_name] = ka.carrier_kind
-
-            for rn in fn.renames:
-                if (fn.qualified_name, rn.var_name) in var_to_root:
-                    continue
-                all_vars.add(rn.var_name)
-                var_keys[rn.var_name].update((rn.old_key, rn.new_key))
-                var_lines.setdefault(rn.var_name, rn.line)
-                site = ClusterSite(
-                    mod.file_path,
-                    rn.line,
-                    rn.var_name,
-                    "schema_churn",
-                    f"Renamed `{rn.old_key}` -> `{rn.new_key}` on `{rn.var_name}`",
-                )
-                var_renames[rn.var_name].append(((rn.old_key, rn.new_key), site))
 
             # Include untyped boundary variables so 0-key pass-through functions can bridge flows
             cand_vars = set(all_vars) | {
@@ -300,7 +282,6 @@ def extract_boundary_carrier_groups(
                 merged_written: set[str] = set()
                 merged_read: set[str] = set()
                 merged_write_lines: dict[str, int] = {}
-                merged_renames: list[tuple[tuple[str, str], ClusterSite]] = []
                 has_dyn = False
                 kind = "unknown"
                 line = fn.line
@@ -310,7 +291,6 @@ def extract_boundary_carrier_groups(
                     merged_read.update(var_read[vn])
                     for k, ln in var_write_lines[vn].items():
                         merged_write_lines[k] = min(merged_write_lines.get(k, ln), ln)
-                    merged_renames.extend(var_renames[vn])
                     if var_dynamic[vn]:
                         has_dyn = True
                     if vn in var_kinds and kind == "unknown":
@@ -330,7 +310,6 @@ def extract_boundary_carrier_groups(
                     var_names=set(vnames),
                     keys=merged_keys,
                     carrier_kind=kind,
-                    renames=merged_renames,
                     line=line,
                     written_keys=merged_written,
                     read_keys=merged_read,
@@ -413,10 +392,7 @@ def extract_boundary_carrier_groups(
     # Promote 0-key call/return variables connected along real container flows to a seeded node
     active_ids = seeded_ids | _bfs(seeded_ids, fwd_edges) | _bfs(seeded_ids, rev_edges)
     node_keys = sorted(active_ids)
-    node_vocab = {
-        k: set(cand_nodes[k].keys) | {rk for pair, _ in cand_nodes[k].renames for rk in pair}
-        for k in node_keys
-    }
+    node_vocab = {k: set(cand_nodes[k].keys) for k in node_keys}
     uf = merge_carrier_flow_edges(node_keys, node_vocab, fwd_edges, rev_edges)
 
     # Track 2: IDF-weighted similarity merge across >= 3-key disconnected call-flow components
@@ -600,8 +576,6 @@ def build_standalone_carrier_and_anchor_clusters(
         has_escaped = False
         read_unknown = False
         key_by_mod: dict[str, set[str]] = defaultdict(set)
-        r_pairs: list[tuple[str, str]] = []
-        r_sites: list[ClusterSite] = []
         shells: list[ClusterShell] = []
 
         for m in members:
@@ -626,9 +600,6 @@ def build_standalone_carrier_and_anchor_clusters(
             if m.read_keys:
                 reader_funcs.add(m.fn.qualified_name)
             key_by_mod[m.mod.module_id].update(m.keys)
-            for pair, site in m.renames:
-                r_pairs.append(pair)
-                r_sites.append(site)
             shells.append(
                 ClusterShell(
                     shell_kind="carrier",
@@ -665,13 +636,13 @@ def build_standalone_carrier_and_anchor_clusters(
                 touched_modules=tuple(sorted(mods)),
                 touched_packages=tuple(sorted(pkgs)),
                 touched_functions=tuple(sorted(funcs)),
-                boundary_edges=max(0, len(mods) - 1) + len(r_sites),
+                boundary_edges=max(0, len(mods) - 1),
                 producers=producers,
                 consumers=consumers,
                 aliases=dict(sorted(aliases.items())),
-                rename_pairs=tuple(dict.fromkeys(r_pairs)),
+                rename_pairs=(),
                 key_sets_by_module={m: tuple(sorted(ks)) for m, ks in sorted(key_by_mod.items())},
-                rename_sites=tuple(r_sites),
+                rename_sites=(),
                 cross_file_ref_count=max(0, len(mods) - 1),
                 carrier_written_keys=tuple(sorted(written_keys)),
                 carrier_read_keys=tuple(sorted(read_keys)),

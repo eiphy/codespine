@@ -151,12 +151,32 @@ def normalize_report(report: AnalysisReport) -> AnalysisReport:
         )
         for ci in report.config_ingress
     )
+    norm_clones = tuple(
+        replace(
+            group,
+            sites=tuple(
+                replace(site, file_path=normalize_rel_path(site.file_path, anchors))
+                for site in group.sites
+            ),
+        )
+        for group in report.hygiene.clones
+    )
+    norm_oversized = tuple(
+        replace(fn, file_path=normalize_rel_path(fn.file_path, anchors))
+        for fn in report.hygiene.oversized_functions
+    )
+    norm_hygiene = replace(
+        report.hygiene,
+        clones=norm_clones,
+        oversized_functions=norm_oversized,
+    )
 
     return replace(
         report,
         concepts=tuple(norm_concepts),
         entrypoints=norm_entrypoints,
         config_ingress=norm_config_ingress,
+        hygiene=norm_hygiene,
     )
 
 

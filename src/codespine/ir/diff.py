@@ -1,4 +1,4 @@
-"""DiffReport intermediate representation (`codespine-diff/v1`) for report comparison."""
+"""DiffReport intermediate representation (`codespine-diff/v2`) for report comparison."""
 
 from __future__ import annotations
 
@@ -26,8 +26,20 @@ from codespine.ir._report_items import (
     ShellKind,
 )
 from codespine.ir.health import HealthSummary
+from codespine.ir.hygiene import (
+    CloneGroupDiff as CloneGroupDiff,
+)
+from codespine.ir.hygiene import (
+    HygieneDiff as HygieneDiff,
+)
+from codespine.ir.hygiene import (
+    OversizedFunction as OversizedFunction,
+)
+from codespine.ir.hygiene import (
+    OversizedFunctionDelta as OversizedFunctionDelta,
+)
 
-DIFF_SCHEMA_VERSION = "codespine-diff/v1"
+DIFF_SCHEMA_VERSION = "codespine-diff/v2"
 
 MatchKind = Literal["shell_overlap", "field_similarity"]
 _MATCH_KINDS: frozenset[str] = frozenset({"shell_overlap", "field_similarity"})
@@ -351,7 +363,7 @@ class DiffSuppression:
 
 @dataclass(frozen=True, slots=True)
 class DiffReport:
-    """Top-level comparison contract (`codespine-diff/v1`) emitted by compare engine."""
+    """Top-level comparison contract (`codespine-diff/v2`) emitted by compare engine."""
 
     schema_version: str = DIFF_SCHEMA_VERSION
     base_targets: tuple[str, ...] = ()
@@ -373,6 +385,9 @@ class DiffReport:
     protected_contract_changes: tuple[ProtectedContractChange, ...] = ()
     new_zombies: tuple[ConceptDiffRef, ...] = ()
     new_suppressions: tuple[DiffSuppression, ...] = ()
+    hygiene_debt_delta: float = 0.0
+    total_debt_delta: float = 0.0
+    hygiene_diff: HygieneDiff = field(default_factory=HygieneDiff)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -398,6 +413,9 @@ class DiffReport:
             ],
             "new_zombies": [item.to_dict() for item in self.new_zombies],
             "new_suppressions": [item.to_dict() for item in self.new_suppressions],
+            "hygiene_debt_delta": self.hygiene_debt_delta,
+            "total_debt_delta": self.total_debt_delta,
+            "hygiene_diff": self.hygiene_diff.to_dict(),
         }
 
     def to_json(self, *, indent: int | None = 2) -> str:
@@ -509,6 +527,27 @@ class DiffReport:
                 for idx, item in enumerate(
                     expect_seq(data.get("new_suppressions", ()), "DiffReport.new_suppressions")
                 )
+            ),
+            hygiene_debt_delta=expect_float(
+                data.get("hygiene_debt_delta", 0.0), "DiffReport.hygiene_debt_delta"
+            ),
+            total_debt_delta=expect_float(
+                data.get(
+                    "total_debt_delta",
+                    round(
+                        expect_float(data.get("debt_delta", 0.0), "DiffReport.debt_delta")
+                        + expect_float(
+                            data.get("hygiene_debt_delta", 0.0), "DiffReport.hygiene_debt_delta"
+                        ),
+                        2,
+                    ),
+                ),
+                "DiffReport.total_debt_delta",
+            ),
+            hygiene_diff=(
+                HygieneDiff.from_dict(expect_mapping(raw_hd, "DiffReport.hygiene_diff"))
+                if (raw_hd := data.get("hygiene_diff")) is not None
+                else HygieneDiff()
             ),
         )
 

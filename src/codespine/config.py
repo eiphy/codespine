@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import math
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -18,9 +19,24 @@ DEFAULT_IGNORE_TYPES: tuple[str, ...] = tuple(f"*{suffix}" for suffix in BEHAVIO
 DEFAULT_CONFIG_MODULES: tuple[str, ...] = DEFAULT_CONFIG_SEGMENTS
 
 _ALLOWED_TOP_KEYS: frozenset[str] = frozenset(
-    {"preset", "exclude", "components", "ignore_types", "config_modules", "suppress"}
+    {"preset", "exclude", "components", "ignore_types", "config_modules", "suppress", "hygiene"}
 )
 _ALLOWED_SUPPRESS_KEYS: frozenset[str] = frozenset({"concept", "tags", "reason"})
+_ALLOWED_HYGIENE_KEYS: frozenset[str] = frozenset(
+    {
+        "enabled",
+        "exclude",
+        "min_clone_lines",
+        "exact_clone_gate_lines",
+        "min_block_lines",
+        "near_clone_min_lines",
+        "near_clone_similarity",
+        "advisory_func_lines",
+        "severe_func_lines",
+        "min_func_branches",
+        "growth_delta_lines",
+    }
+)
 _VALID_PRESETS: frozenset[str] = frozenset({"default", "none"})
 
 
@@ -38,6 +54,23 @@ class SuppressRule:
 
 
 @dataclass(frozen=True, slots=True)
+class HygieneConfig:
+    """Configuration thresholds and exclusions for implementation hygiene analysis."""
+
+    enabled: bool = True
+    exclude: tuple[str, ...] = ()
+    min_clone_lines: int = 10
+    exact_clone_gate_lines: int = 15
+    min_block_lines: int = 12
+    near_clone_min_lines: int = 15
+    near_clone_similarity: float = 0.78
+    advisory_func_lines: int = 300
+    severe_func_lines: int = 500
+    min_func_branches: int = 15
+    growth_delta_lines: int = 30
+
+
+@dataclass(frozen=True, slots=True)
 class CodeSpineConfig:
     """Resolved explicit configuration controlling boundaries, exclusions, and suppressions."""
 
@@ -50,6 +83,7 @@ class CodeSpineConfig:
     skip_peripheral_dirs: bool = True
     config_path: Path | None = None
     base_dir: Path | None = None
+    hygiene: HygieneConfig = HygieneConfig()
 
 
 DEFAULT_CONFIG = CodeSpineConfig()
@@ -145,6 +179,88 @@ def _parse_suppress_rules(
     return tuple(rules)
 
 
+def _expect_pos_int(
+    table: Mapping[str, object],
+    key: str,
+    default: int,
+    *,
+    source_label: str,
+) -> int:
+    if key not in table:
+        return default
+    val = table[key]
+    if type(val) is not int or val < 1:
+        raise ConfigError(
+            f"{source_label}: `hygiene.{key}` must be a positive integer (>= 1), got {val!r}"
+        )
+    return val
+
+
+def _parse_hygiene_config(raw_hygiene: object, *, source_label: str) -> HygieneConfig:
+    if not isinstance(raw_hygiene, Mapping):
+        raise ConfigError(f"{source_label}: `hygiene` must be a TOML table (`[hygiene]`)")
+    unknown = sorted(set(raw_hygiene.keys()) - _ALLOWED_HYGIENE_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"{source_label}: unknown key(s) in `[hygiene]`: {', '.join(unknown)}"
+        )
+
+    enabled = raw_hygiene.get("enabled", True)
+    if type(enabled) is not bool:
+        raise ConfigError(
+            f"{source_label}: `hygiene.enabled` must be a boolean, got {enabled!r}"
+        )
+    exclude = (
+        _expect_str_list(
+            raw_hygiene["exclude"], field_name="hygiene.exclude", source_label=source_label
+        )
+        if "exclude" in raw_hygiene
+        else ()
+    )
+
+    sim_raw = raw_hygiene.get("near_clone_similarity", 0.78)
+    if isinstance(sim_raw, bool) or not isinstance(sim_raw, (int, float)):
+        raise ConfigError(
+            f"{source_label}: `hygiene.near_clone_similarity` must be a float in (0, 1], "
+            f"got {sim_raw!r}"
+        )
+    sim_val = float(sim_raw)
+    if not math.isfinite(sim_val) or sim_val <= 0.0 or sim_val > 1.0:
+        raise ConfigError(
+            f"{source_label}: `hygiene.near_clone_similarity` must be in (0, 1], got {sim_raw!r}"
+        )
+
+    return HygieneConfig(
+        enabled=enabled,
+        exclude=exclude,
+        min_clone_lines=_expect_pos_int(
+            raw_hygiene, "min_clone_lines", 10, source_label=source_label
+        ),
+        exact_clone_gate_lines=_expect_pos_int(
+            raw_hygiene, "exact_clone_gate_lines", 15, source_label=source_label
+        ),
+        min_block_lines=_expect_pos_int(
+            raw_hygiene, "min_block_lines", 12, source_label=source_label
+        ),
+        near_clone_min_lines=_expect_pos_int(
+            raw_hygiene, "near_clone_min_lines", 15, source_label=source_label
+        ),
+        near_clone_similarity=sim_val,
+        advisory_func_lines=_expect_pos_int(
+            raw_hygiene, "advisory_func_lines", 300, source_label=source_label
+        ),
+        severe_func_lines=_expect_pos_int(
+            raw_hygiene, "severe_func_lines", 500, source_label=source_label
+        ),
+        min_func_branches=_expect_pos_int(
+            raw_hygiene, "min_func_branches", 15, source_label=source_label
+        ),
+        growth_delta_lines=_expect_pos_int(
+            raw_hygiene, "growth_delta_lines", 30, source_label=source_label
+        ),
+    )
+
+
 def _parse_config_table(
     raw_table: Mapping[str, object],
     *,
@@ -197,6 +313,11 @@ def _parse_config_table(
         if "suppress" in raw_table
         else ()
     )
+    hygiene = (
+        _parse_hygiene_config(raw_table["hygiene"], source_label=source_label)
+        if "hygiene" in raw_table
+        else HygieneConfig()
+    )
 
     return CodeSpineConfig(
         preset=preset,
@@ -208,6 +329,7 @@ def _parse_config_table(
         skip_peripheral_dirs=(preset == "default"),
         config_path=config_path,
         base_dir=base_dir,
+        hygiene=hygiene,
     )
 
 
@@ -331,6 +453,20 @@ def render_init_template() -> str:
         '# concept = "OrderDto"',
         '# tags = ["PARALLEL_SHADOWS"]',
         '# reason = "Intentional wire DTO isolating external API schema"',
+        "",
+        "# Optional implementation hygiene thresholds & extra exclusions.",
+        "# [hygiene]",
+        "# enabled = true",
+        "# exclude = []",
+        "# min_clone_lines = 10",
+        "# exact_clone_gate_lines = 15",
+        "# min_block_lines = 12",
+        "# near_clone_min_lines = 15",
+        "# near_clone_similarity = 0.78",
+        "# advisory_func_lines = 300",
+        "# severe_func_lines = 500",
+        "# min_func_branches = 15",
+        "# growth_delta_lines = 30",
         "",
     ]
     return "\n".join(lines)

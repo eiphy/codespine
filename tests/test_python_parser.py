@@ -137,9 +137,7 @@ def process_frame(df: Any, unknown_x) -> None:
 
     frame_keys = set().union(*(ka.keys for ka in funcs["process_frame"].key_accesses))
     assert {"order_id", "symbol", "qty"} <= frame_keys
-    assert any(
-        r.old_key == "qty" and r.new_key == "quantity" for r in funcs["process_frame"].renames
-    )
+    assert funcs["process_frame"].renames == ()
 
     facts = CodeFacts(
         schema_version=FACTS_SCHEMA_VERSION,
@@ -214,10 +212,8 @@ def mutate_and_chain(payload: dict, df) -> None:
     assert {"symbol", "side", "qty"} <= payload_keys
     df_keys = {k for ka in mutate_fn.key_accesses if ka.var_name == "df" for k in ka.keys}
     assert {"timestamp", "close", "volume"} <= df_keys
-    assert any(
-        r.var_name == "df" and r.old_key == "close" and r.new_key == "close_px"
-        for r in mutate_fn.renames
-    )
+    assert mutate_fn.renames == ()
+    assert any(e.source == "df" and e.target == "out" for e in mutate_fn.assignments)
 
 
 def test_python_extractor_role_gate_props_serialization_and_field_primitives(

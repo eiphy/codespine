@@ -252,9 +252,10 @@ def export_e(account_balance: AccountBalance) -> str:
 
     carriers = [c for c in report.concepts if c.primary_kind == "carrier"]
     assert len(carriers) == 1
-    assert "SCHEMA_CHURN" in carriers[0].pattern_tags
-    assert carriers[0].friction_breakdown.schema_churn > 0.0
-    assert ("close", "close_price") in carriers[0].field_diff.rename_pairs
+    assert all(sh.detail_kind == "table" for sh in carriers[0].shells)
+    assert "SCHEMA_CHURN" not in carriers[0].pattern_tags
+    assert carriers[0].friction_breakdown.schema_churn == 0.0
+    assert carriers[0].field_diff.rename_pairs == ()
 
     zombie = by_name["LegacyOrder"]
     assert zombie.zone == "zombie"
@@ -270,11 +271,12 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.1.5"
+    assert pyproject["project"]["version"] == "0.2.0"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"
     allowed_ast_files = {
+        (src_root / "analysis" / "hygiene.py").resolve(),
         (src_root / "parsers" / "python.py").resolve(),
         (src_root / "parsers" / "_python_body.py").resolve(),
         (src_root / "parsers" / "_python_entrypoints.py").resolve(),
@@ -383,7 +385,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
                 )
                 for imp in imports
             )
-            if rel in {"ir/_primitives.py", "ir/_report_items.py", "ir/health.py"}:
+            if rel in {"ir/_primitives.py", "ir/_report_items.py", "ir/health.py", "ir/hygiene.py"}:
                 allowed_ir = set() if rel == "ir/_primitives.py" else {"codespine.ir._primitives"}
                 assert not any(
                     imp not in allowed_ir and imp.startswith("codespine.") for imp in imports
@@ -419,6 +421,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
                         "codespine.ir.boundary",
                         "codespine.ir.facts",
                         "codespine.ir.health",
+                        "codespine.ir.hygiene",
                     }
                     and imp.startswith("codespine.")
                     for imp in imports
@@ -430,6 +433,7 @@ def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
                         "codespine.ir._primitives",
                         "codespine.ir._report_items",
                         "codespine.ir.health",
+                        "codespine.ir.hygiene",
                     }
                     and imp.startswith("codespine.")
                     for imp in imports
@@ -1322,7 +1326,7 @@ def step_h(df):
     assert turn_c.friction_breakdown.split_identity == 29.0
 
     # Pure self-parser + same-component adapter dict -> 0 PARALLEL_SHADOWS, 0 carriers;
-    # same-component carrier with .rename() preserves SCHEMA_CHURN only
+    # same-component table .rename() does not trigger SCHEMA_CHURN either
     src2 = _write_tree(
         tmp_path / "self_only",
         {
@@ -1362,10 +1366,10 @@ def rename_internal_frame(frame: object) -> object:
     assert not any(c.primary_kind == "carrier" for c in rep2.concepts)
     sp = next(c for c in rep2.concepts if c.canonical_name == "SelfParsed")
     assert "PARALLEL_SHADOWS" not in sp.pattern_tags
-    assert "SCHEMA_CHURN" in sp.pattern_tags
-    assert ("beta", "beta_renamed") in sp.field_diff.rename_pairs
+    assert "SCHEMA_CHURN" not in sp.pattern_tags
+    assert sp.field_diff.rename_pairs == ()
     assert sp.friction_breakdown.split_identity == 0.0
-    assert sp.friction_breakdown.schema_churn == 6.0
+    assert sp.friction_breakdown.schema_churn == 0.0
 
 
 def test_analyze_facts_normalizes_hierarchy_and_preserves_explicit_component_id() -> None:
@@ -1868,3 +1872,197 @@ def clone_via_dump(m: RoundtripDump) -> RoundtripDump:
         assert concept.friction_breakdown.split_identity == 0.0
         assert not any(site.kind == "split_identity" for site in concept.friction_sites)
         assert concept.field_usage.serialized_only_fields == (f"f{i}_a", f"f{i}_b")
+
+
+def test_retired_df_renames_preserve_legacy_ir_compat_and_mapping_drift(tmp_path: Path) -> None:
+    from codespine.analysis._models import ClusterShell, ConceptCluster
+    from codespine.analysis.scoring import score_concepts
+    from codespine.ir.facts import CallBinding, FunctionFact, KeyAccessFact, RenameFact
+
+    # Legacy IR 1 payloads carrying RenameFact still deserialize cleanly, and analysis ignores them.
+    legacy_facts = CodeFacts(
+        schema_version=FACTS_SCHEMA_VERSION,
+        languages=("python",),
+        roots=(".",),
+        modules=(
+            ModuleFacts(
+                module_id="tbl.stage_a",
+                package_id="tbl",
+                file_path="tbl/stage_a.py",
+                language="python",
+                imports=(ImportFact("tbl.stage_b", "consume", None, False, 1),),
+                functions=(
+                    FunctionFact(
+                        "tbl.stage_a.prepare",
+                        "prepare",
+                        1,
+                        params=(ParamFact("df", (), True),),
+                        calls=(CallBinding("tbl.stage_b.consume", "df", "df", 0, None, 5),),
+                        key_accesses=(
+                            KeyAccessFact(
+                                "df",
+                                ("timestamp", "symbol", "px", "qty"),
+                                "table",
+                                3,
+                                access_kind="read",
+                            ),
+                        ),
+                        renames=(RenameFact("df", "px", "price", 4),),
+                    ),
+                ),
+            ),
+            ModuleFacts(
+                module_id="tbl.stage_b",
+                package_id="tbl",
+                file_path="tbl/stage_b.py",
+                language="python",
+                functions=(
+                    FunctionFact(
+                        "tbl.stage_b.consume",
+                        "consume",
+                        1,
+                        params=(ParamFact("df", (), True),),
+                        key_accesses=(
+                            KeyAccessFact(
+                                "df",
+                                ("timestamp", "symbol", "price", "qty"),
+                                "table",
+                                2,
+                                access_kind="read",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    restored = CodeFacts.from_json(legacy_facts.to_json())
+    assert restored.modules[0].functions[0].renames == (RenameFact("df", "px", "price", 4),)
+    legacy_report = analyze_facts(restored, min_modules=2)
+    table_carriers = [c for c in legacy_report.concepts if c.primary_kind == "carrier"]
+    assert len(table_carriers) == 1
+    assert "SCHEMA_CHURN" not in table_carriers[0].pattern_tags
+    assert table_carriers[0].friction_breakdown.schema_churn == 0.0
+    assert table_carriers[0].field_diff.rename_pairs == ()
+
+    # Live extraction of col().alias() and .rename() across modules emits no SCHEMA_CHURN.
+    src = _write_tree(
+        tmp_path / "df_alias_and_rename",
+        {
+            "flow_a/selects.py": """
+from polars import col
+from flow_b.joins import join_quotes
+
+def select_quotes(df):
+    selected = df.select(col("px").alias("price"), "timestamp", "symbol", "qty")
+    return join_quotes(selected)
+""",
+            "flow_b/joins.py": """
+def join_quotes(frame):
+    return frame.rename({"px": "price"}).filter("timestamp", "symbol", "price", "qty")
+""",
+        },
+    )
+    live_facts, live_report = analyze_paths([src], AnalyzeOptions(min_modules=2))
+    assert all(fn.renames == () for mod in live_facts.modules for fn in mod.functions)
+    live_carriers = [c for c in live_report.concepts if c.primary_kind == "carrier"]
+    assert len(live_carriers) == 1
+    assert all(sh.detail_kind == "table" for sh in live_carriers[0].shells)
+    assert "SCHEMA_CHURN" not in live_carriers[0].pattern_tags
+    assert live_carriers[0].friction_breakdown.schema_churn == 0.0
+    assert live_carriers[0].field_diff.rename_pairs == ()
+
+    # Cross-module mapping key-set drift still produces SCHEMA_CHURN, while table skips it.
+    drift_map = {"mod_a.one": ("a", "b", "c", "only_a"), "mod_b.two": ("a", "b", "c", "only_b")}
+    clusters = (
+        ConceptCluster(
+            concept_id="c_mapping",
+            canonical_name="PayloadMap",
+            primary_kind="carrier",
+            shells=(
+                ClusterShell(
+                    shell_kind="carrier",
+                    identifier="mod_a.one:payload",
+                    name="payload",
+                    detail_kind="mapping",
+                    module_id="mod_a.one",
+                    package_id="mod_a",
+                    component_id="mod_a",
+                    root_scope="mod_a",
+                    file_path="mod_a/one.py",
+                    line=10,
+                    fields=("a", "b", "c", "only_a"),
+                ),
+                ClusterShell(
+                    shell_kind="carrier",
+                    identifier="mod_b.two:payload",
+                    name="payload",
+                    detail_kind="mapping",
+                    module_id="mod_b.two",
+                    package_id="mod_b",
+                    component_id="mod_b",
+                    root_scope="mod_b",
+                    file_path="mod_b/two.py",
+                    line=20,
+                    fields=("a", "b", "c", "only_b"),
+                ),
+            ),
+            touched_modules=("mod_a.one", "mod_b.two"),
+            touched_packages=("mod_a", "mod_b"),
+            touched_components=("mod_a", "mod_b"),
+            touched_root_scopes=("mod_a", "mod_b"),
+            key_sets_by_module=drift_map,
+        ),
+        ConceptCluster(
+            concept_id="c_table",
+            canonical_name="QuoteFrame",
+            primary_kind="carrier",
+            shells=(
+                ClusterShell(
+                    shell_kind="carrier",
+                    identifier="mod_a.one:df",
+                    name="df",
+                    detail_kind="table",
+                    module_id="mod_a.one",
+                    package_id="mod_a",
+                    component_id="mod_a",
+                    root_scope="mod_a",
+                    file_path="mod_a/one.py",
+                    line=30,
+                    fields=("a", "b", "c", "only_a"),
+                ),
+                ClusterShell(
+                    shell_kind="carrier",
+                    identifier="mod_b.two:df",
+                    name="df",
+                    detail_kind="table",
+                    module_id="mod_b.two",
+                    package_id="mod_b",
+                    component_id="mod_b",
+                    root_scope="mod_b",
+                    file_path="mod_b/two.py",
+                    line=40,
+                    fields=("a", "b", "c", "only_b"),
+                ),
+            ),
+            touched_modules=("mod_a.one", "mod_b.two"),
+            touched_packages=("mod_a", "mod_b"),
+            touched_components=("mod_a", "mod_b"),
+            touched_root_scopes=("mod_a", "mod_b"),
+            key_sets_by_module=drift_map,
+        ),
+    )
+    drift_report = score_concepts(
+        clusters,
+        CodeFacts(schema_version=FACTS_SCHEMA_VERSION, languages=("python",), roots=(".",)),
+        min_modules=2,
+    )
+    by_cid = {c.concept_id: c for c in drift_report.concepts}
+    assert "SCHEMA_CHURN" in by_cid["c_mapping"].pattern_tags
+    assert by_cid["c_mapping"].friction_breakdown.schema_churn > 0.0
+    assert any(
+        s.kind == "schema_churn" and s.file_path.endswith(".py")
+        for s in by_cid["c_mapping"].friction_sites
+    )
+    assert "SCHEMA_CHURN" not in by_cid["c_table"].pattern_tags
+    assert by_cid["c_table"].friction_breakdown.schema_churn == 0.0

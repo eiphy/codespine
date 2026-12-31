@@ -27,6 +27,10 @@ from codespine.ir._report_items import (
 )
 from codespine.ir.health import HealthSummary
 from codespine.ir.hygiene import (
+    HYGIENE_SUPPRESSIBLE_TAGS,
+    HygieneSuppressionTag,
+)
+from codespine.ir.hygiene import (
     CloneGroupDiff as CloneGroupDiff,
 )
 from codespine.ir.hygiene import (
@@ -334,7 +338,7 @@ class DiffSuppression:
 
     concept_id: str
     canonical_name: str
-    tag: PatternTag
+    tag: PatternTag | HygieneSuppressionTag
     reason: str
     source: str
 
@@ -350,12 +354,12 @@ class DiffSuppression:
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> DiffSuppression:
         tag = expect_str(data.get("tag"), "DiffSuppression.tag")
-        if tag not in SUPPRESSIBLE_PATTERN_TAGS:
+        if tag not in SUPPRESSIBLE_PATTERN_TAGS and tag not in HYGIENE_SUPPRESSIBLE_TAGS:
             raise ValueError(f"DiffSuppression.tag invalid: {tag!r}")
         return cls(
             concept_id=expect_str(data.get("concept_id"), "DiffSuppression.concept_id"),
             canonical_name=expect_str(data.get("canonical_name"), "DiffSuppression.canonical_name"),
-            tag=cast(PatternTag, tag),
+            tag=cast(PatternTag | HygieneSuppressionTag, tag),
             reason=expect_str(data.get("reason"), "DiffSuppression.reason"),
             source=expect_str(data.get("source"), "DiffSuppression.source"),
         )

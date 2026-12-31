@@ -17,7 +17,7 @@ from codespine._git_snapshot import (
     resolve_git_base_ref,
 )
 from codespine.compare import GateRuleError, compare_reports, parse_fail_on_rules
-from codespine.config import ConfigError, load_config
+from codespine.config import CodeSpineConfig, ConfigError, load_config
 from codespine.discovery import TargetPathError
 from codespine.ir.report import AnalysisReport
 from codespine.pipeline import AnalyzeOptions, analyze_paths
@@ -98,6 +98,48 @@ def open_html_in_browser(html_path: Path) -> None:
         )
 
 
+def _remap_base_dir(cfg: CodeSpineConfig, snap_repo_root: Path, snap_root: Path) -> CodeSpineConfig:
+    if cfg.base_dir is None:
+        return cfg
+    try:
+        rel_base = cfg.base_dir.resolve().relative_to(snap_repo_root.resolve())
+    except ValueError:
+        return cfg
+    return replace(cfg, base_dir=(snap_root / rel_base).resolve())
+
+
+def _resolve_ws_import_root(target: Path, repo_root: Path) -> Path:
+    cur = target.parent if target.is_file() else target
+    while cur != repo_root and cur.parent != cur and (cur / "__init__.py").is_file():
+        cur = cur.parent
+    return cur
+
+
+def _mapped_target_roots(
+    targets: Sequence[Path],
+    repo_root: Path,
+    snapshot_root: Path,
+    mapped_targets: Sequence[Path],
+) -> tuple[str, ...]:
+    resolved_repo = repo_root.resolve()
+    roots: list[str] = []
+    for idx, target in enumerate(targets):
+        resolved = target.resolve()
+        mapped: Path | None = None
+        if resolved.exists():
+            ws_root = _resolve_ws_import_root(resolved, resolved_repo)
+            try:
+                rel = ws_root.relative_to(resolved_repo)
+            except ValueError:
+                mapped = None
+            else:
+                mapped = (snapshot_root / rel).resolve()
+        if mapped is None:
+            mapped = mapped_targets[idx] if idx < len(mapped_targets) else snapshot_root
+        roots.append(str(mapped))
+    return tuple(dict.fromkeys(roots))
+
+
 def resolve_git_base_report(
     targets: Sequence[Path],
     git_ref: str,
@@ -106,24 +148,30 @@ def resolve_git_base_report(
     """Analyze a read-only git archive snapshot of *targets* at *git_ref*."""
 
     with checkout_git_snapshot(tuple(targets), git_ref) as snap:
+        mapped_roots = _mapped_target_roots(
+            targets, snap.repo_root, snap.snapshot_root, snap.mapped_targets
+        )
         existing_mapped = [p for p in snap.mapped_targets if p.exists()]
         if not existing_mapped:
-            return AnalysisReport(targets=tuple(str(p) for p in snap.mapped_targets))
+            return AnalysisReport(targets=mapped_roots)
 
-        base_config = None
-        if options.config_path is not None:
-            explicit_cfg = load_config(targets, config_path=options.config_path)
-            if explicit_cfg.base_dir is not None:
-                try:
-                    rel_base = explicit_cfg.base_dir.resolve().relative_to(snap.repo_root.resolve())
-                    base_config = replace(
-                        explicit_cfg,
-                        base_dir=(snap.snapshot_root / rel_base).resolve(),
-                    )
-                except ValueError:
-                    base_config = explicit_cfg
+        base_config: CodeSpineConfig | None = None
+        if not options.no_config:
+            head_cfg = (
+                options.config
+                if options.config is not None
+                else load_config(targets, config_path=options.config_path, no_config=False)
+            )
+            remapped_cfg = _remap_base_dir(head_cfg, snap.repo_root, snap.snapshot_root)
+            if options.config_path is None:
+                snap_cfg = load_config(existing_mapped, config_path=None, no_config=False)
+                base_config = replace(
+                    remapped_cfg,
+                    suppress=snap_cfg.suppress,
+                    config_path=snap_cfg.config_path,
+                )
             else:
-                base_config = explicit_cfg
+                base_config = remapped_cfg
 
         base_options = AnalyzeOptions(
             top=options.top,
@@ -139,8 +187,8 @@ def resolve_git_base_report(
         )
         _facts, base_report = analyze_paths(existing_mapped, base_options)
         if base_report.stats.file_count == 0:
-            return AnalysisReport(targets=tuple(str(p) for p in snap.mapped_targets))
-        return base_report
+            return AnalysisReport(targets=mapped_roots)
+        return replace(base_report, targets=mapped_roots)
 
 
 def run_show(args: argparse.Namespace) -> int:

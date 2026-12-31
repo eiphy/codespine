@@ -25,6 +25,7 @@ _ALLOWED_SUPPRESS_KEYS: frozenset[str] = frozenset({"concept", "tags", "reason"}
 _ALLOWED_HYGIENE_KEYS: frozenset[str] = frozenset(
     {
         "enabled",
+        "include_intra_file",
         "exclude",
         "min_clone_lines",
         "exact_clone_gate_lines",
@@ -58,6 +59,7 @@ class HygieneConfig:
     """Configuration thresholds and exclusions for implementation hygiene analysis."""
 
     enabled: bool = True
+    include_intra_file: bool = True
     exclude: tuple[str, ...] = ()
     min_clone_lines: int = 10
     exact_clone_gate_lines: int = 15
@@ -210,6 +212,12 @@ def _parse_hygiene_config(raw_hygiene: object, *, source_label: str) -> HygieneC
         raise ConfigError(
             f"{source_label}: `hygiene.enabled` must be a boolean, got {enabled!r}"
         )
+    include_intra_file = raw_hygiene.get("include_intra_file", True)
+    if type(include_intra_file) is not bool:
+        raise ConfigError(
+            f"{source_label}: `hygiene.include_intra_file` must be a boolean, "
+            f"got {include_intra_file!r}"
+        )
     exclude = (
         _expect_str_list(
             raw_hygiene["exclude"], field_name="hygiene.exclude", source_label=source_label
@@ -232,6 +240,7 @@ def _parse_hygiene_config(raw_hygiene: object, *, source_label: str) -> HygieneC
 
     return HygieneConfig(
         enabled=enabled,
+        include_intra_file=include_intra_file,
         exclude=exclude,
         min_clone_lines=_expect_pos_int(
             raw_hygiene, "min_clone_lines", 10, source_label=source_label
@@ -457,6 +466,7 @@ def render_init_template() -> str:
         "# Optional implementation hygiene thresholds & extra exclusions.",
         "# [hygiene]",
         "# enabled = true",
+        "# include_intra_file = true",
         "# exclude = []",
         "# min_clone_lines = 10",
         "# exact_clone_gate_lines = 15",

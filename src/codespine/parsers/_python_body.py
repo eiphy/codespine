@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Mapping
 
 from codespine.ir.facts import (
     AccessKind,
@@ -97,6 +98,7 @@ class _FunctionBodyScanner:
         in_serialization_method: bool,
         var_types: dict[str, str] | None = None,
         kwarg_param_name: str | None = None,
+        type_aliases: Mapping[str, tuple[ast.expr, frozenset[str]]] | None = None,
     ) -> None:
         self.import_map = import_map
         self.local_types = local_types
@@ -108,6 +110,7 @@ class _FunctionBodyScanner:
         self.in_serialization_method = in_serialization_method
         self.var_types: dict[str, str] = var_types if var_types is not None else {}
         self.kwarg_param_name = kwarg_param_name
+        self.type_aliases = type_aliases
         self.rebound_vars: set[str] = set()
         self.assignments: list[FlowEdge] = []
         self.calls: list[CallBinding] = []
@@ -459,6 +462,7 @@ class _FunctionBodyScanner:
                     local_types=self.local_types,
                     typevar_names=self.typevar_names,
                     self_class_qname=self.enclosing_class_qname,
+                    type_aliases=self.type_aliases,
                 )
                 for ref in refs:
                     self.assignments.append(FlowEdge(ref, ret_var, stmt.lineno))
@@ -635,6 +639,7 @@ def extract_function_fact(
     typevar_names: frozenset[str],
     enclosing_class_qname: str | None,
     anchor_refs: tuple[AnchorFact, ...] | None = None,
+    type_aliases: Mapping[str, tuple[ast.expr, frozenset[str]]] | None = None,
 ) -> FunctionFact:
     """Extract parameter/return refs, field ops, anchors, and carrier flows for one function."""
 
@@ -665,6 +670,7 @@ def extract_function_fact(
             local_types=local_types,
             typevar_names=tv_frozen,
             self_class_qname=enclosing_class_qname,
+            type_aliases=type_aliases,
         )
         params.append(ParamFact(arg.arg, refs, is_gen))
         if len(refs) == 1 and is_direct_type_annotation(arg.annotation):
@@ -678,6 +684,7 @@ def extract_function_fact(
         local_types=local_types,
         typevar_names=tv_frozen,
         self_class_qname=enclosing_class_qname,
+        type_aliases=type_aliases,
     )
     clean_name = fn_node.name.lstrip("_")
     ctor_for: str | None = None
@@ -702,6 +709,7 @@ def extract_function_fact(
         in_serialization_method=in_serial,
         var_types=var_types,
         kwarg_param_name=kwarg_name,
+        type_aliases=type_aliases,
     )
     for body_stmt in fn_node.body:
         scanner.visit_stmt(body_stmt)
@@ -724,6 +732,7 @@ def extract_function_fact(
             in_serialization_method=in_serial,
             var_types={k: v for k, v in scanner.var_types.items() if k not in shadowed},
             kwarg_param_name=kwarg_name if kwarg_name not in shadowed else None,
+            type_aliases=type_aliases,
         )
         for nested_stmt in nested_fn.body:
             inner.visit_stmt(nested_stmt)

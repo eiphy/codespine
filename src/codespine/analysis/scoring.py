@@ -409,6 +409,8 @@ def score_concepts(
     config: CodeSpineConfig | None = None,
     component_mode: ComponentMode = "none",
     warnings_sink: list[str] | None = None,
+    reexports: Mapping[str, str] | None = None,
+    expanded_facts: CodeFacts | None = None,
 ) -> AnalysisReport:
     """Score clustered concepts along Spine Score x 4-axis Friction Score with suppressions."""
 
@@ -419,7 +421,13 @@ def score_concepts(
     active_boundary = (
         boundary
         if boundary is not None
-        else analyze_entrypoints_and_config(clusters, facts, config=config)
+        else analyze_entrypoints_and_config(
+            clusters,
+            facts,
+            config=config,
+            reexports=reexports,
+            expanded_facts=expanded_facts,
+        )
     )
     all_clusters = (*clusters, *active_boundary.extra_clusters)
     inline_directives = collect_inline_directives(facts, warnings_sink=warnings_sink)
@@ -649,9 +657,11 @@ def score_concepts(
     local_frictions = tuple(c.concept_id for c in scored if c.zone == "local_friction")[:top]
     zombies = tuple(c.concept_id for c in scored if c.zone == "zombie")
 
-    exp_facts, _ = expand_and_apply_config(
-        facts, reexports=build_reexport_index(facts), config=config
-    )
+    if expanded_facts is None:
+        exp_reexports = build_reexport_index(facts) if reexports is None else reexports
+        exp_facts, _ = expand_and_apply_config(facts, reexports=exp_reexports, config=config)
+    else:
+        exp_facts = expanded_facts
     entrypoint_summaries = active_boundary.build_entrypoint_summaries(scored)
     type_count = sum(len(m.types) for m in exp_facts.modules)
     fn_count = sum(len(m.functions) for m in exp_facts.modules)

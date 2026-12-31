@@ -594,13 +594,21 @@ def _build_typed_clusters(
 
 
 def cluster_concepts(
-    facts: CodeFacts, *, config: CodeSpineConfig | None = None
+    facts: CodeFacts,
+    *,
+    config: CodeSpineConfig | None = None,
+    reexports: Mapping[str, str] | None = None,
+    expanded_facts: CodeFacts | None = None,
+    lineage: InheritanceLineage | None = None,
 ) -> tuple[ConceptCluster, ...]:
     """Cluster CodeFacts into ConceptClusters with polymorphic shells & relations."""
 
-    reexports = build_reexport_index(facts)
+    reexports = build_reexport_index(facts) if reexports is None else reexports
     explicit_components = config.components if config is not None else ()
-    facts, lineage = expand_and_apply_config(facts, reexports=reexports, config=config)
+    if expanded_facts is None or lineage is None:
+        facts, lineage = expand_and_apply_config(facts, reexports=reexports, config=config)
+    else:
+        facts = expanded_facts
     by_qname, by_name, excluded_non_data = build_type_resolver(facts)
     fn_by_qname, fn_by_name = build_function_index(facts)
     hub_barriers = detect_hub_barriers(

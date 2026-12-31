@@ -185,6 +185,14 @@ def _self_attr_name(node: ast.AST) -> str | None:
     return None
 
 
+def _type_param_names(node: ast.AST) -> frozenset[str]:
+    return frozenset(
+        tp.name
+        for tp in getattr(node, "type_params", ())
+        if hasattr(tp, "name") and isinstance(tp.name, str)
+    )
+
+
 def _extract_class_fields_and_props(
     node: ast.ClassDef,
     *,
@@ -192,6 +200,7 @@ def _extract_class_fields_and_props(
     local_types: dict[str, str],
     typevar_names: frozenset[str],
     self_class_qname: str,
+    type_aliases: Mapping[str, tuple[ast.expr, frozenset[str]]] | None = None,
 ) -> tuple[tuple[str, ...], set[str], tuple[str, ...], dict[str, tuple[str, ...]]]:
     raw_fields: list[str] = []
     seen_raw: set[str] = set()
@@ -222,6 +231,7 @@ def _extract_class_fields_and_props(
             local_types=local_types,
             typevar_names=typevar_names,
             self_class_qname=self_class_qname,
+            type_aliases=type_aliases,
         )
         if refs:
             field_type_refs[field_name] = refs
@@ -481,6 +491,7 @@ class PythonAstExtractor:
                 imports.append(ImportFact(src_mod, sym, alias.asname, is_priv, stmt.lineno))
 
         top_import_ids: set[int] = set()
+        type_aliases: dict[str, tuple[ast.expr, frozenset[str]]] = {}
         for stmt in tree.body:
             if isinstance(stmt, (ast.Import, ast.ImportFrom)):
                 top_import_ids.add(id(stmt))
@@ -493,6 +504,8 @@ class PythonAstExtractor:
                 and (dotted_name(stmt.value.func) or "").split(".")[-1] in {"TypeVar", "ParamSpec"}
             ):
                 typevar_names.add(stmt.targets[0].id)
+            elif isinstance(stmt, ast.TypeAlias) and isinstance(stmt.name, ast.Name):
+                type_aliases[stmt.name.id] = (stmt.value, _type_param_names(stmt))
             elif isinstance(stmt, ast.ClassDef):
                 local_types[stmt.name] = f"{module_id}.{stmt.name}"
             elif (call_schema := _extract_call_schema_type(stmt, import_map)) is not None:
@@ -519,7 +532,11 @@ class PythonAstExtractor:
         tv_frozen = frozenset(typevar_names)
 
         def _collect_block(
-            stmts: list[ast.stmt], *, scope_prefix: str, enclosing_class_qname: str | None
+            stmts: list[ast.stmt],
+            *,
+            scope_prefix: str,
+            enclosing_class_qname: str | None,
+            block_tvs: frozenset[str] = tv_frozen,
         ) -> None:
             for stmt in stmts:
                 if isinstance(stmt, ast.ClassDef):
@@ -534,13 +551,15 @@ class PythonAstExtractor:
                     local_types.setdefault(stmt.name, qname)
                     kind = _classify_class_kind(stmt, import_map)
                     type_kinds[qname] = kind
+                    cls_tv = block_tvs | _type_param_names(stmt)
                     fields, prop_names, serial_methods, field_refs = (
                         _extract_class_fields_and_props(
                             stmt,
                             import_map=import_map,
                             local_types=local_types,
-                            typevar_names=tv_frozen,
+                            typevar_names=cls_tv,
                             self_class_qname=qname,
+                            type_aliases=type_aliases,
                         )
                     )
                     method_count, has_non_serial, has_public = _count_behavior_methods(
@@ -580,7 +599,12 @@ class PythonAstExtractor:
                             field_aliases=field_aliases,
                         )
                     )
-                    _collect_block(stmt.body, scope_prefix=qname, enclosing_class_qname=qname)
+                    _collect_block(
+                        stmt.body,
+                        scope_prefix=qname,
+                        enclosing_class_qname=qname,
+                        block_tvs=cls_tv,
+                    )
                 elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     qname = f"{scope_prefix}.{stmt.name}"
                     functions.append(
@@ -590,13 +614,17 @@ class PythonAstExtractor:
                             import_map=import_map,
                             local_types=local_types,
                             local_funcs=local_funcs,
-                            typevar_names=tv_frozen,
+                            typevar_names=block_tvs,
                             enclosing_class_qname=enclosing_class_qname,
                             anchor_refs=fn_anchors.get(id(stmt), ()),
+                            type_aliases=type_aliases,
                         )
                     )
                     _collect_block(
-                        stmt.body, scope_prefix=qname, enclosing_class_qname=enclosing_class_qname
+                        stmt.body,
+                        scope_prefix=qname,
+                        enclosing_class_qname=enclosing_class_qname,
+                        block_tvs=block_tvs | _type_param_names(stmt),
                     )
                 elif (call_schema := _extract_call_schema_type(stmt, import_map)) is not None:
                     cname, kind, fields = call_schema
@@ -634,6 +662,7 @@ class PythonAstExtractor:
                     local_funcs=local_funcs,
                     typevar_names=tv_frozen,
                     enclosing_class_qname=None,
+                    type_aliases=type_aliases,
                 )
             )
         entrypoints, config_reads, dynamic_imports = extract_module_entrypoints_and_configs(

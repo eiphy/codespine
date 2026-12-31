@@ -10,6 +10,13 @@ from pathlib import Path
 
 from codespine.ir.boundary import ConfigIngressSummary, EntrypointSummary
 from codespine.ir.facts import ParseError
+from codespine.ir.hygiene import (
+    CloneGroup,
+    CloneSite,
+    HygieneReport,
+    OversizedFunction,
+    compute_hygiene_summary,
+)
 from codespine.ir.report import (
     REPORT_SCHEMA_VERSION,
     AnalysisReport,
@@ -2086,3 +2093,79 @@ out.denseZoomSvg = getEl('chart').innerHTML;
         pthrs[0][0] < cx < pre and pthrs[1][1] < cy < pbe - 4.0 for _r, cx, cy in po_pts.values()
     )
     assert ppl < pre and ppt < pbe
+
+
+def test_html_hygiene_tab_arrow_keyboard_navigation(tmp_path: Path) -> None:
+    clones = (
+        CloneGroup(
+            group_id="g_alpha",
+            kind="exact_function",
+            severity="hard",
+            exec_lines=18,
+            ast_nodes=42,
+            similarity=1.0,
+            sites=(
+                CloneSite("pkg/a.py", "pkg.a", "fn_alpha", 10, 28, 18),
+                CloneSite("pkg/b.py", "pkg.b", "fn_alpha_copy", 12, 30, 18),
+            ),
+        ),
+    )
+    funcs = (
+        OversizedFunction(
+            function_id="pkg.heavy.process_batch",
+            file_path="pkg/heavy.py",
+            module_id="pkg.heavy",
+            qualname="process_batch",
+            line=5,
+            end_line=350,
+            raw_lines=345,
+            exec_lines=290,
+            non_data_lines=320,
+            branches=16,
+            max_depth=5,
+            severity="advisory",
+        ),
+    )
+    hyg = HygieneReport(
+        summary=compute_hygiene_summary(clones, funcs),
+        clones=clones,
+        oversized_functions=funcs,
+    )
+    base_rep = _sample_report()
+    hyg_rep = AnalysisReport(
+        targets=base_rep.targets,
+        stats=base_rep.stats,
+        concepts=base_rep.concepts,
+        entrypoints=base_rep.entrypoints,
+        config_ingress=base_rep.config_ingress,
+        parse_errors=base_rep.parse_errors,
+        health=base_rep.health,
+        summary=base_rep.summary,
+        hygiene=hyg,
+    )
+    probe = """
+const tabByName = t => tabBtns.find(b => b.getAttribute('data-tab') === t);
+tabByName('hygiene').trigger('click');
+out.initialDetail = getEl('detail').innerHTML;
+out.initialTabHtml = getEl('tab-panel').innerHTML;
+getEl('detail-pane').scrollTop = 120;
+document.activeElement = null;
+document.trigger('keydown', { key: 'ArrowDown' });
+out.afterDownDetail = getEl('detail').innerHTML;
+out.afterDownTabHtml = getEl('tab-panel').innerHTML;
+out.afterDownDetailScroll = getEl('detail-pane').scrollTop;
+document.trigger('keydown', { key: 'ArrowUp' });
+out.afterUpDetail = getEl('detail').innerHTML;
+document.activeElement = getEl('search');
+document.trigger('keydown', { key: 'ArrowDown', target: getEl('search') });
+out.afterBlockedSearchDetail = getEl('detail').innerHTML;
+"""
+    res = _run_inline_js(HtmlRenderer().render(hyg_rep), tmp_path, extra_probe_js=probe)
+    assert "fn_alpha" in str(res["initialDetail"])
+    assert "process_batch" in str(res["afterDownDetail"])
+    assert 'class="concept-row sel" data-id="fn:pkg.heavy.process_batch"' in str(
+        res["afterDownTabHtml"]
+    )
+    assert res["afterDownDetailScroll"] == 0
+    assert "fn_alpha" in str(res["afterUpDetail"])
+    assert "fn_alpha" in str(res["afterBlockedSearchDetail"])

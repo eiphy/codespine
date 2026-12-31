@@ -64,6 +64,7 @@ class _ClusterState:
     holder_by_qname: Mapping[str, tuple[ModuleFacts, TypeFact]] = field(default_factory=dict)
     resolve_any_ref: Callable[[str, ModuleFacts], str | None] | None = None
     fn_ret_roots: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    fn_owned_param_roots: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
     alias_counts: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
     touched_scopes: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
     touched_comps: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
@@ -148,6 +149,7 @@ def _seed_cluster_state(
         state.touched_funcs[root].add(fn.qualified_name)
 
     for mod in facts.modules:
+        fn_bound, _ = state.boundary_of(mod)
         for fn in mod.functions:
             ret_roots = state.fn_ret_roots[fn.qualified_name]
             refs = [
@@ -157,6 +159,15 @@ def _seed_cluster_state(
             for ref in refs:
                 if (r := state.to_root(ref, mod)) is not None and r not in ret_roots:
                     ret_roots.append(r)
+            param_roots = state.fn_owned_param_roots[fn.qualified_name]
+            for param in fn.params:
+                for ref in param.type_refs:
+                    if (
+                        (r := state.to_root(ref, mod)) is not None
+                        and fn_bound in state.shell_bounds_map[r]
+                        and r not in param_roots
+                    ):
+                        param_roots.append(r)
 
 
 def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
@@ -225,14 +236,17 @@ def _collect_import_signals(state: _ClusterState, mod: ModuleFacts) -> None:
             resolved_ref = state.reexports.get(target_ref, target_ref)
             if target_bound is None and resolved_ref in state.fn_by_qname:
                 target_bound, _ = state.boundary_of(state.fn_by_qname[resolved_ref][0])
-            # One private import is attributed once, to the root concept of its return type.
+            # Attribute once: owned public return type first, else owned public param type.
             ret_roots = state.fn_ret_roots.get(resolved_ref) or state.fn_ret_roots.get(
                 target_ref, ()
             )
+            param_roots = state.fn_owned_param_roots.get(
+                resolved_ref
+            ) or state.fn_owned_param_roots.get(target_ref, ())
             priv_root = next(
                 (
                     r
-                    for r in ret_roots
+                    for r in (*ret_roots, *param_roots)
                     if target_bound is not None
                     and mod_bound != target_bound
                     and target_bound in state.shell_bounds_map[r]

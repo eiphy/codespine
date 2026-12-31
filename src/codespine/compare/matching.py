@@ -165,10 +165,15 @@ def normalize_report(report: AnalysisReport) -> AnalysisReport:
         replace(fn, file_path=normalize_rel_path(fn.file_path, anchors))
         for fn in report.hygiene.oversized_functions
     )
+    norm_suppressions = tuple(
+        replace(sup, source=normalize_suppression_source(sup.source, anchors))
+        for sup in report.hygiene.suppressions
+    )
     norm_hygiene = replace(
         report.hygiene,
         clones=norm_clones,
         oversized_functions=norm_oversized,
+        suppressions=norm_suppressions,
     )
 
     return replace(

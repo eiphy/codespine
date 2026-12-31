@@ -149,7 +149,11 @@ def _collect_new_zombies(match_result: ConceptMatchResult) -> tuple[ConceptDiffR
     return tuple(zombies)
 
 
-def _collect_new_suppressions(match_result: ConceptMatchResult) -> tuple[DiffSuppression, ...]:
+def _collect_new_suppressions(
+    match_result: ConceptMatchResult,
+    base_hygiene: HygieneReport | None = None,
+    head_hygiene: HygieneReport | None = None,
+) -> tuple[DiffSuppression, ...]:
     added_sups: list[DiffSuppression] = []
     for pair in match_result.matched:
         base_counter: Counter[tuple[str, str, str]] = Counter(
@@ -181,6 +185,25 @@ def _collect_new_suppressions(match_result: ConceptMatchResult) -> tuple[DiffSup
                     source=sup.source,
                 )
             )
+    if head_hygiene is not None:
+        base_hyg_counter: Counter[tuple[str, str, str]] = Counter(
+            (sup.tag, sup.reason, suppression_compare_key(sup.source))
+            for sup in (base_hygiene.suppressions if base_hygiene is not None else ())
+        )
+        for sup in head_hygiene.suppressions:
+            key = (sup.tag, sup.reason, suppression_compare_key(sup.source))
+            if base_hyg_counter[key] > 0:
+                base_hyg_counter[key] -= 1
+            else:
+                added_sups.append(
+                    DiffSuppression(
+                        concept_id=f"hygiene:{sup.target_id}",
+                        canonical_name=sup.symbol,
+                        tag=sup.tag,
+                        reason=sup.reason,
+                        source=sup.source,
+                    )
+                )
     added_sups.sort(key=lambda s: (s.canonical_name, s.concept_id, s.tag, s.source, s.reason))
     return tuple(added_sups)
 
@@ -210,6 +233,63 @@ def _clone_site_key(site: CloneSite) -> tuple[str, str]:
     return (site.file_path, site.symbol)
 
 
+_CLONE_KIND_TIER: dict[str, int] = {
+    "exact_function": 2,
+    "exact_block": 2,
+    "structural_function": 1,
+    "near_function": 0,
+}
+
+
+def _greedy_pair_clone_groups(
+    base_clones: tuple[CloneGroup, ...],
+    head_clones: tuple[CloneGroup, ...],
+    used_base: set[int],
+    used_head: set[int],
+    *,
+    cross_kind: bool,
+) -> list[tuple[CloneGroup, CloneGroup]]:
+    cands: list[tuple[int, float, int, str, str, int, int]] = []
+    for b_idx, b_grp in enumerate(base_clones):
+        if b_idx in used_base:
+            continue
+        b_keys = {_clone_site_key(s) for s in b_grp.sites}
+        if not b_keys:
+            continue
+        b_tier = _CLONE_KIND_TIER.get(b_grp.kind, -1)
+        for h_idx, h_grp in enumerate(head_clones):
+            if h_idx in used_head:
+                continue
+            if cross_kind:
+                h_tier = _CLONE_KIND_TIER.get(h_grp.kind, -1)
+                if b_tier < h_tier:
+                    continue
+            elif b_grp.kind != h_grp.kind:
+                continue
+            h_keys = {_clone_site_key(s) for s in h_grp.sites}
+            if not h_keys:
+                continue
+            inter = len(b_keys & h_keys)
+            if inter == 0:
+                continue
+            jacc = inter / len(b_keys | h_keys)
+            if inter >= 2 or jacc >= 0.50 or (cross_kind and h_keys <= b_keys):
+                tier_gap = b_tier - _CLONE_KIND_TIER.get(h_grp.kind, -1)
+                cands.append(
+                    (-inter, -jacc, tier_gap, b_grp.group_id, h_grp.group_id, b_idx, h_idx)
+                )
+
+    cands.sort()
+    pairs: list[tuple[CloneGroup, CloneGroup]] = []
+    for _ni, _nj, _tg, _bg, _hg, b_idx, h_idx in cands:
+        if b_idx in used_base or h_idx in used_head:
+            continue
+        used_base.add(b_idx)
+        used_head.add(h_idx)
+        pairs.append((base_clones[b_idx], head_clones[h_idx]))
+    return pairs
+
+
 def _match_clone_groups(
     base_clones: tuple[CloneGroup, ...],
     head_clones: tuple[CloneGroup, ...],
@@ -217,6 +297,7 @@ def _match_clone_groups(
     matched: list[tuple[CloneGroup, CloneGroup]] = []
     used_base: set[int] = set()
     used_head: set[int] = set()
+    stage1_intact_base: set[int] = set()
 
     base_by_id: dict[tuple[str, str], list[int]] = {}
     for idx, grp in enumerate(base_clones):
@@ -228,39 +309,46 @@ def _match_clone_groups(
             if b_idx not in used_base:
                 used_base.add(b_idx)
                 used_head.add(h_idx)
-                matched.append((base_clones[b_idx], h_grp))
+                b_grp = base_clones[b_idx]
+                matched.append((b_grp, h_grp))
+                if {_clone_site_key(s) for s in b_grp.sites} <= {
+                    _clone_site_key(s) for s in h_grp.sites
+                }:
+                    stage1_intact_base.add(b_idx)
                 break
 
-    overlap_cands: list[tuple[int, float, str, str, int, int]] = []
-    for b_idx, b_grp in enumerate(base_clones):
-        if b_idx in used_base:
-            continue
-        b_keys = {_clone_site_key(s) for s in b_grp.sites}
-        if not b_keys:
-            continue
-        for h_idx, h_grp in enumerate(head_clones):
-            if h_idx in used_head or b_grp.kind != h_grp.kind:
-                continue
-            h_keys = {_clone_site_key(s) for s in h_grp.sites}
-            if not h_keys:
-                continue
-            inter = len(b_keys & h_keys)
-            if inter == 0:
-                continue
-            jacc = inter / len(b_keys | h_keys)
-            if inter >= 2 or jacc >= 0.50:
-                overlap_cands.append((-inter, -jacc, b_grp.group_id, h_grp.group_id, b_idx, h_idx))
-
-    overlap_cands.sort()
-    for _ni, _nj, _bg, _hg, b_idx, h_idx in overlap_cands:
-        if b_idx in used_base or h_idx in used_head:
-            continue
-        used_base.add(b_idx)
-        used_head.add(h_idx)
-        matched.append((base_clones[b_idx], head_clones[h_idx]))
+    matched.extend(
+        _greedy_pair_clone_groups(base_clones, head_clones, used_base, used_head, cross_kind=False)
+    )
+    matched.extend(
+        _greedy_pair_clone_groups(base_clones, head_clones, used_base, used_head, cross_kind=True)
+    )
 
     unmatched_base = [g for idx, g in enumerate(base_clones) if idx not in used_base]
-    unmatched_head = [g for idx, g in enumerate(head_clones) if idx not in used_head]
+    degraded_base_sites = [
+        (
+            b_grp.kind,
+            _CLONE_KIND_TIER.get(b_grp.kind, -1),
+            b_grp.severity,
+            {_clone_site_key(s) for s in b_grp.sites},
+        )
+        for b_idx, b_grp in enumerate(base_clones)
+        if b_idx not in stage1_intact_base
+    ]
+    unmatched_head: list[CloneGroup] = []
+    for idx, h_grp in enumerate(head_clones):
+        if idx in used_head:
+            continue
+        h_keys = {_clone_site_key(s) for s in h_grp.sites}
+        h_tier = _CLONE_KIND_TIER.get(h_grp.kind, -1)
+        if h_keys and any(
+            (b_tier > h_tier or (b_kind == "exact_function" and h_grp.kind != "exact_function"))
+            and h_keys <= b_keys
+            and not (b_sev != "hard" and h_grp.severity == "hard")
+            for b_kind, b_tier, b_sev, b_keys in degraded_base_sites
+        ):
+            continue
+        unmatched_head.append(h_grp)
     return matched, unmatched_base, unmatched_head
 
 
@@ -552,7 +640,9 @@ def compare_reports(
         resolved_friction_sites=resolved_friction_sites,
         protected_contract_changes=_collect_protected_changes(match_result),
         new_zombies=_collect_new_zombies(match_result),
-        new_suppressions=_collect_new_suppressions(match_result),
+        new_suppressions=_collect_new_suppressions(
+            match_result, base_norm.hygiene, head_norm.hygiene
+        ),
         hygiene_debt_delta=hygiene_debt_delta,
         total_debt_delta=total_debt_delta,
         hygiene_diff=hygiene_diff,

@@ -695,7 +695,8 @@ if(typeof document.addEventListener === 'function'){
       return;
     }
     if(ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){
-      if(state.activeTab !== 'concepts' && state.activeTab !== 'zombies') return;
+      const tab = state.activeTab;
+      if(tab !== 'concepts' && tab !== 'zombies' && tab !== 'hygiene') return;
       const activeEl = typeof document.activeElement !== 'undefined'
         ? document.activeElement : null;
       const isBlockedEl = el => {
@@ -706,11 +707,26 @@ if(typeof document.addEventListener === 'function'){
         return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       };
       if(isBlockedEl(activeEl) || isBlockedEl(ev.target)) return;
-      const items = state.activeTab === 'concepts' ? filteredChartConcepts() : filteredZombies();
+      const delta = ev.key === 'ArrowDown' ? 1 : -1;
+      if(tab === 'hygiene'){
+        const items = filteredHygiene(hygieneItems());
+        if(!items.length) return;
+        if(typeof ev.preventDefault === 'function') ev.preventDefault();
+        const curIdx = items.findIndex(h => h.id === state.selectedHygieneId);
+        const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(items.length - 1, curIdx + delta));
+        const nextId = items[nextIdx].id;
+        if(nextId !== state.selectedHygieneId){
+          state.selectedHygieneId = nextId;
+          renderAll();
+          scrollDetailTop();
+          ensureSelectedRowVisible();
+        }
+        return;
+      }
+      const items = tab === 'concepts' ? filteredChartConcepts() : filteredZombies();
       if(!items.length) return;
       if(typeof ev.preventDefault === 'function') ev.preventDefault();
       const curIdx = items.findIndex(c => c.concept_id === state.selectedId);
-      const delta = ev.key === 'ArrowDown' ? 1 : -1;
       const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(items.length - 1, curIdx + delta));
       const nextId = items[nextIdx].concept_id;
       if(nextId !== state.selectedId){

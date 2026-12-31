@@ -25,6 +25,7 @@ from codespine.ir import (
     HygieneReport,
     HygieneSeverity,
     HygieneSummary,
+    HygieneSuppression,
     OversizedFunction,
     OversizedFunctionDelta,
 )
@@ -41,7 +42,7 @@ from codespine.renderers import (
     ShowMarkdownRenderer,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "AnalysisReport",
@@ -67,6 +68,7 @@ __all__ = [
     "HygieneReport",
     "HygieneSeverity",
     "HygieneSummary",
+    "HygieneSuppression",
     "JsonRenderer",
     "MarkdownRenderer",
     "OversizedFunction",

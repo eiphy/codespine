@@ -289,6 +289,17 @@ def build_parser() -> argparse.ArgumentParser:
     diff_p.add_argument("--json", type=Path, default=None, help="Output path for DiffReport JSON.")
     diff_p.add_argument("--fail-on", type=str, default=None, help=_FAIL_ON_HELP)
     diff_p.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Explicit path to .codespine.toml or pyproject.toml configuration.",
+    )
+    diff_p.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Ignore config files on disk and run with built-in default preset.",
+    )
+    diff_p.add_argument(
         "--md-token-budget",
         type=int,
         default=1500,
@@ -424,10 +435,22 @@ def _run_diff(args: argparse.Namespace) -> int:
         return 2
     try:
         fail_on_rules = parse_fail_on_rules(args.fail_on)
+        active_cfg = load_config(
+            [Path(".")],
+            config_path=args.config,
+            no_config=bool(args.no_config),
+        )
+        if args.config is None and not args.no_config and active_cfg.config_path is None:
+            active_cfg = load_config([args.head_json])
         base_report = _load_report_json(args.base_json)
         head_report = _load_report_json(args.head_json)
-        diff_report = compare_reports(base_report, head_report, fail_on=fail_on_rules)
-    except (GateRuleError, json.JSONDecodeError, ValueError, OSError) as exc:
+        diff_report = compare_reports(
+            base_report,
+            head_report,
+            fail_on=fail_on_rules,
+            growth_delta_lines=active_cfg.hygiene.growth_delta_lines,
+        )
+    except (GateRuleError, ConfigError, json.JSONDecodeError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

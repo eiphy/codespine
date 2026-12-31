@@ -254,6 +254,17 @@ def _validate_tar_member(member: tarfile.TarInfo, dest_root: Path) -> bool:
     return True
 
 
+_SNAPSHOT_CONFIG_NAMES = frozenset({".codespine.toml", "pyproject.toml", ".gitignore"})
+
+
+def _should_extract_snapshot_member(member: tarfile.TarInfo) -> bool:
+    if member.isdir():
+        return True
+    return member.name.endswith(".py") or (
+        PurePosixPath(member.name).name in _SNAPSHOT_CONFIG_NAMES
+    )
+
+
 def _extract_archive_to_dir(repo_root: Path, ref: str, dest_root: Path) -> None:
     if shutil.which("git") is None:
         raise GitSnapshotError("`git` executable was not found in PATH.")
@@ -282,6 +293,13 @@ def _extract_archive_to_dir(repo_root: Path, ref: str, dest_root: Path) -> None:
                     member for member in members if _validate_tar_member(member, resolved_dest)
                 ]
                 for member in safe_members:
+                    if not _should_extract_snapshot_member(member):
+                        continue
+                    rel_parts = PurePosixPath(member.name).parts
+                    if len(rel_parts) > 1 and not member.isdir():
+                        (resolved_dest.joinpath(*rel_parts[:-1])).mkdir(
+                            parents=True, exist_ok=True
+                        )
                     tf.extract(member, path=resolved_dest, set_attrs=False, filter="data")
         except (tarfile.TarError, OSError) as exc:
             if isinstance(exc, GitSnapshotError):

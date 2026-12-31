@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import fnmatch
+import io
+import re
+import tokenize
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
@@ -10,6 +13,11 @@ from typing import cast
 from codespine.analysis._models import ClusterShell
 from codespine.config import CodeSpineConfig
 from codespine.ir.facts import CodeFacts, ModuleFacts
+from codespine.ir.hygiene import (
+    HYGIENE_SUPPRESSIBLE_TAGS,
+    HygieneSuppression,
+    HygieneSuppressionTag,
+)
 from codespine.ir.report import (
     SUPPRESSIBLE_PATTERN_TAGS,
     AppliedSuppression,
@@ -101,6 +109,8 @@ def collect_inline_directives(
                         tag = cast(PatternTag, norm)
                         if tag not in valid_tags:
                             valid_tags.append(tag)
+                    elif norm in HYGIENE_SUPPRESSIBLE_TAGS:
+                        continue
                     elif warnings_sink is not None:
                         warnings_sink.append(
                             f"Ignored unknown suppression tag `{raw_tag}` "
@@ -263,3 +273,90 @@ def apply_score_deductions(
         alias_entropy=comp.alias_entropy,
     )
     return total_friction, breakdown, remaining_tags, remaining_sites
+
+
+_HYGIENE_IGNORE_RE = re.compile(
+    r"#\s*codespine\s*:\s*ignore\s*\[(?P<tags>[^\]]*)\](?P<tail>.*)$",
+    re.IGNORECASE,
+)
+
+
+def parse_hygiene_directives(
+    source: str,
+    *,
+    file_path: str,
+    warnings_sink: list[str] | None = None,
+) -> tuple[tuple[int, HygieneSuppressionTag, str, str], ...]:
+    """Parse explicit function-level hygiene directives (`EXACT_CLONE`, `OVERSIZED_FUNC`)."""
+    src_lines = source.splitlines()
+    if not src_lines:
+        return ()
+    out: list[tuple[int, HygieneSuppressionTag, str, str]] = []
+    limit = len(src_lines)
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type != tokenize.COMMENT:
+                continue
+            matched = _HYGIENE_IGNORE_RE.match(tok.string.strip())
+            if matched is None:
+                continue
+            tags_found: list[HygieneSuppressionTag] = []
+            for raw_tag in matched.group("tags").split(","):
+                norm = raw_tag.strip().upper()
+                if norm in HYGIENE_SUPPRESSIBLE_TAGS:
+                    htag = cast(HygieneSuppressionTag, norm)
+                    if htag not in tags_found:
+                        tags_found.append(htag)
+            if not tags_found:
+                continue
+            ln, col = tok.start
+            before_dash, sep, after_dash = matched.group("tail").partition("--")
+            reason = after_dash.strip() if sep and not before_dash.strip() else ""
+            if not reason:
+                if warnings_sink is not None:
+                    warnings_sink.append(
+                        f"Ignored inline suppression without reason at {file_path}:{ln}"
+                    )
+                continue
+            if ln < 1 or ln > limit:
+                continue
+            if src_lines[ln - 1][:col].strip():
+                target = ln
+            else:
+                probe = ln + 1
+                while probe <= limit and src_lines[probe - 1].lstrip().startswith("#"):
+                    probe += 1
+                target = probe if probe <= limit and src_lines[probe - 1].strip() else -1
+            if target > 0:
+                loc = f"{file_path}:{ln}"
+                for htag in tags_found:
+                    out.append((target, htag, reason, loc))
+    except tokenize.TokenError:
+        return ()
+    return tuple(out)
+
+
+def match_func_hygiene_suppressions(
+    directives: Sequence[tuple[int, HygieneSuppressionTag, str, str]],
+    function_id: str,
+    qualname: str,
+    hdr_start: int,
+    def_line: int,
+) -> tuple[HygieneSuppression, ...]:
+    """Bind parsed hygiene directives matching `[hdr_start, def_line]` onto a function."""
+    if not directives:
+        return ()
+    by_tag: dict[HygieneSuppressionTag, HygieneSuppression] = {}
+    for target_line, htag, reason, loc in directives:
+        if hdr_start <= target_line <= def_line:
+            by_tag.setdefault(
+                htag,
+                HygieneSuppression(
+                    target_id=function_id,
+                    symbol=qualname,
+                    tag=htag,
+                    reason=reason,
+                    source=loc,
+                ),
+            )
+    return tuple(by_tag.values())

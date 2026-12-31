@@ -35,6 +35,96 @@ class _ConfigIngressView(Protocol):
     def to_dict(self) -> dict[str, object]: ...
 
 
+class _CloneSiteView(Protocol):
+    @property
+    def file_path(self) -> str: ...
+
+    @property
+    def module_id(self) -> str: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def line(self) -> int: ...
+
+    @property
+    def end_line(self) -> int: ...
+
+    @property
+    def exec_lines(self) -> int: ...
+
+    def to_dict(self) -> dict[str, object]: ...
+
+
+class _CloneGroupView(Protocol):
+    @property
+    def group_id(self) -> str: ...
+
+    @property
+    def kind(self) -> str: ...
+
+    @property
+    def severity(self) -> str: ...
+
+    @property
+    def exec_lines(self) -> int: ...
+
+    @property
+    def ast_nodes(self) -> int: ...
+
+    @property
+    def similarity(self) -> float: ...
+
+    @property
+    def sites(self) -> tuple[_CloneSiteView, ...]: ...
+
+    @property
+    def block_kind(self) -> str: ...
+
+    def to_dict(self) -> dict[str, object]: ...
+
+
+class _OversizedFuncView(Protocol):
+    @property
+    def function_id(self) -> str: ...
+
+    @property
+    def file_path(self) -> str: ...
+
+    @property
+    def module_id(self) -> str: ...
+
+    @property
+    def qualname(self) -> str: ...
+
+    @property
+    def line(self) -> int: ...
+
+    @property
+    def end_line(self) -> int: ...
+
+    @property
+    def raw_lines(self) -> int: ...
+
+    @property
+    def exec_lines(self) -> int: ...
+
+    @property
+    def non_data_lines(self) -> int: ...
+
+    @property
+    def branches(self) -> int: ...
+
+    @property
+    def max_depth(self) -> int: ...
+
+    @property
+    def severity(self) -> str: ...
+
+    def to_dict(self) -> dict[str, object]: ...
+
+
 def _to_posix(raw_path: str) -> str:
     return raw_path.replace("\\", "/")
 
@@ -135,6 +225,78 @@ def _match_config_ingress(
         scored.append((tier, ci.key, ci.ingress_id, ci))
     scored.sort(key=lambda item: item[:3])
     return [item[3] for item in scored[:limit]]
+
+
+def _match_hygiene_clones(
+    report: AnalysisReport,
+    query_low: str,
+    roots: Sequence[PurePosixPath],
+    *,
+    limit: int,
+) -> list[_CloneGroupView]:
+    scored: list[tuple[int, int, int, str, str, _CloneGroupView]] = []
+    for grp in report.hygiene.clones:
+        cands = [grp.group_id.lower(), grp.kind.lower()]
+        if grp.block_kind:
+            cands.append(grp.block_kind.lower())
+        for st in grp.sites:
+            cands.extend(
+                [
+                    st.symbol.lower(),
+                    st.file_path.lower(),
+                    _rel_path(st.file_path, roots).lower(),
+                    st.module_id.lower(),
+                ]
+            )
+        tier = _match_tier(cands, query_low)
+        if tier is None:
+            continue
+        scored.append(
+            (
+                tier,
+                0 if grp.severity == "hard" else 1,
+                -grp.exec_lines,
+                grp.kind,
+                grp.group_id,
+                grp,
+            )
+        )
+    scored.sort(key=lambda item: item[:5])
+    return [item[5] for item in scored[:limit]]
+
+
+def _match_hygiene_oversized(
+    report: AnalysisReport,
+    query_low: str,
+    roots: Sequence[PurePosixPath],
+    *,
+    limit: int,
+) -> list[_OversizedFuncView]:
+    scored: list[tuple[int, int, int, int, str, str, _OversizedFuncView]] = []
+    for fn in report.hygiene.oversized_functions:
+        cands = [
+            fn.qualname.lower(),
+            fn.function_id.lower(),
+            fn.file_path.lower(),
+            _rel_path(fn.file_path, roots).lower(),
+            fn.module_id.lower(),
+        ]
+        tier = _match_tier(cands, query_low)
+        if tier is None:
+            continue
+        scored.append(
+            (
+                tier,
+                0 if fn.severity == "hard" else 1,
+                -fn.non_data_lines,
+                -fn.branches,
+                fn.qualname,
+                fn.function_id,
+                fn,
+            )
+        )
+    scored.sort(key=lambda item: item[:6])
+    return [item[6] for item in scored[:limit]]
 
 
 def _format_concept_card(concept: DataConcept, roots: Sequence[PurePosixPath]) -> str:
@@ -250,11 +412,32 @@ class ShowMarkdownRenderer:
             q_low = cleaned_query.lower()
             matched_concepts = _match_concepts(report.concepts, q_low, limit=limit)
             matched_configs = _match_config_ingress(report, q_low, limit=limit)
+            matched_clones = _match_hygiene_clones(report, q_low, roots, limit=limit)
+            matched_oversized = _match_hygiene_oversized(report, q_low, roots, limit=limit)
             payload: dict[str, object] = {
                 "query": cleaned_query,
-                "match_count": len(matched_concepts) + len(matched_configs),
+                "match_count": (
+                    len(matched_concepts)
+                    + len(matched_configs)
+                    + len(matched_clones)
+                    + len(matched_oversized)
+                ),
                 "concepts": [c.to_dict() for c in matched_concepts],
                 "config_ingress": [ci.to_dict() for ci in matched_configs],
+                "hygiene_clones": [
+                    {
+                        **grp.to_dict(),
+                        "sites": [
+                            {**st.to_dict(), "file_path": _rel_path(st.file_path, roots)}
+                            for st in grp.sites
+                        ],
+                    }
+                    for grp in matched_clones
+                ],
+                "hygiene_oversized": [
+                    {**fn.to_dict(), "file_path": _rel_path(fn.file_path, roots)}
+                    for fn in matched_oversized
+                ],
             }
             return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
@@ -481,7 +664,7 @@ class ShowMarkdownRenderer:
             ]
             for grp in hyg.clones[:limit]:
                 sites_txt = ", ".join(
-                    f"`{_rel_path(st.file_path, roots)}:{st.line}` (`{st.symbol}`)"
+                    f"`{_rel_path(st.file_path, roots)}:{st.line}-{st.end_line}` (`{st.symbol}`)"
                     for st in grp.sites[:3]
                 )
                 if len(grp.sites) > 3:
@@ -519,12 +702,22 @@ class ShowMarkdownRenderer:
         q_low = query.lower()
         matched_concepts = _match_concepts(report.concepts, q_low, limit=limit)
         matched_configs = _match_config_ingress(report, q_low, limit=limit)
-        if not matched_concepts and not matched_configs:
-            return f"No data concepts or config inputs matching '{query}'.\n"
+        matched_clones = _match_hygiene_clones(report, q_low, roots, limit=limit)
+        matched_oversized = _match_hygiene_oversized(report, q_low, roots, limit=limit)
+        if (
+            not matched_concepts
+            and not matched_configs
+            and not matched_clones
+            and not matched_oversized
+        ):
+            return (
+                f"No data concepts, config inputs, or hygiene findings matching '{query}'.\n"
+            )
 
         blocks: list[str] = [
             f"# codespine show: Query `{query}` "
-            f"({len(matched_concepts)} concept(s), {len(matched_configs)} config input(s))"
+            f"({len(matched_concepts)} concept(s), {len(matched_configs)} config input(s), "
+            f"{len(matched_clones)} clone group(s), {len(matched_oversized)} oversized func(s))"
         ]
         for concept in matched_concepts:
             blocks.append(_format_concept_card(concept, roots))
@@ -538,6 +731,31 @@ class ShowMarkdownRenderer:
                     f"defaults=[{defs}] sites=[{sites}]"
                 )
             blocks.append("\n".join(cfg_lines))
+        if matched_clones:
+            clone_lines = [f"## Matching Hygiene Clones ({len(matched_clones)})", ""]
+            for grp in matched_clones:
+                kind_lbl = f"{grp.kind}:{grp.block_kind}" if grp.block_kind else grp.kind
+                clone_lines.append(
+                    f"### `{grp.group_id}` (`{kind_lbl}`, `{grp.severity}`, "
+                    f"{grp.exec_lines} exec lines, {grp.ast_nodes} ast nodes, "
+                    f"sim={grp.similarity:.2f})"
+                )
+                for st in grp.sites:
+                    clone_lines.append(
+                        f"- `{_rel_path(st.file_path, roots)}:{st.line}-{st.end_line}` "
+                        f"(`{st.symbol}`, `{st.module_id}`, {st.exec_lines}L)"
+                    )
+            blocks.append("\n".join(clone_lines))
+        if matched_oversized:
+            ov_lines = [f"## Matching Oversized Functions ({len(matched_oversized)})", ""]
+            for fn in matched_oversized:
+                loc = f"{_rel_path(fn.file_path, roots)}:{fn.line}-{fn.end_line}"
+                ov_lines.append(
+                    f"- **[{fn.severity}] `{fn.qualname}`** (`{fn.function_id}`) at `{loc}` — "
+                    f"non_data={fn.non_data_lines}L, exec={fn.exec_lines}L, raw={fn.raw_lines}L, "
+                    f"branches={fn.branches}, depth={fn.max_depth}"
+                )
+            blocks.append("\n".join(ov_lines))
         return "\n\n".join(blocks) + "\n"
 
 

@@ -457,6 +457,19 @@ class BundleRenderer:
             )
             for sup in c.suppressions
         ]
+        suppressed_findings.extend(
+            {
+                "concept_id": f"hygiene:{sup.target_id}",
+                "canonical_name": sup.symbol,
+                "tag": sup.tag,
+                "reason": sup.reason,
+                "source": _relativize_suppression_source(sup.source, target_roots),
+            }
+            for sup in sorted(
+                report.hygiene.suppressions,
+                key=lambda item: (item.symbol, item.target_id, item.tag, item.source, item.reason),
+            )
+        )
 
         hygiene_clones = [
             {

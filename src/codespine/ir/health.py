@@ -43,6 +43,9 @@ class HygieneSummaryView(Protocol):
     @property
     def severe_oversized_count(self) -> int: ...
 
+    @property
+    def suppressed_count(self) -> int: ...
+
 
 @dataclass(frozen=True, slots=True)
 class HealthSummary:
@@ -167,7 +170,9 @@ def compute_health_summary(
     healthy_spine_count = sum(1 for c in concepts if c.zone == "healthy_spine")
     normal_count = sum(1 for c in concepts if c.zone == "normal")
     zombie_count = sum(1 for c in concepts if c.zone == "zombie")
-    suppressed_count = sum(1 for c in concepts if bool(c.suppressions))
+    suppressed_count = sum(1 for c in concepts if bool(c.suppressions)) + (
+        hygiene.suppressed_count if hygiene is not None else 0
+    )
 
     hygiene_debt = round(float(hygiene.hygiene_debt), 2) if hygiene is not None else 0.0
     total_debt = round(representation_debt + hygiene_debt, 2)

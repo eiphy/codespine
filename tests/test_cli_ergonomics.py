@@ -512,7 +512,8 @@ def convert_order(ord_obj: Order) -> OrderWireDto:
 
     rc_solo_filtered = main(["show", "SoloDraft", "-t", str(repo), "--min-modules", "2"])
     assert rc_solo_filtered == 0
-    assert "No data concepts or config inputs matching 'SoloDraft'" in capsys.readouterr().out
+    expected_miss = "No data concepts, config inputs, or hygiene findings matching 'SoloDraft'"
+    assert expected_miss in capsys.readouterr().out
 
     # 3b. Multi-shell concept card & exact -> prefix -> substring ranking.
     rc_order = main(["show", "Order", "-t", str(repo), "--top", "1"])
@@ -626,7 +627,7 @@ def convert_order(ord_obj: Order) -> OrderWireDto:
     rc_miss = main(["show", "NonExistentConceptXYZ", "-t", str(repo)])
     assert rc_miss == 0
     assert (
-        "No data concepts or config inputs matching 'NonExistentConceptXYZ'"
+        "No data concepts, config inputs, or hygiene findings matching 'NonExistentConceptXYZ'"
         in capsys.readouterr().out
     )
 
@@ -637,6 +638,8 @@ def convert_order(ord_obj: Order) -> OrderWireDto:
         "match_count": 0,
         "concepts": [],
         "config_ingress": [],
+        "hygiene_clones": [],
+        "hygiene_oversized": [],
     }
 
     # 6. Invalid numeric flags exit 2.
@@ -682,7 +685,7 @@ def test_cli_version_flag_matches_package_version(
 ) -> None:
     import codespine
 
-    assert codespine.__version__ == "0.2.0"
+    assert codespine.__version__ == "0.2.1"
     for flag in ("--version", "-V"):
         rc = main([flag])
         assert rc == 0

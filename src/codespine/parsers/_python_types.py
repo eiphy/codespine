@@ -408,6 +408,7 @@ def extract_type_refs(
     local_types: dict[str, str],
     typevar_names: frozenset[str],
     self_class_qname: str | None = None,
+    type_aliases: Mapping[str, tuple[ast.expr, frozenset[str]]] | None = None,
 ) -> tuple[tuple[str, ...], bool]:
     """Unwrap type annotations into resolved domain type references and generic-only flag."""
 
@@ -416,23 +417,24 @@ def extract_type_refs(
 
     refs: list[str] = []
     seen: set[str] = set()
+    visited_aliases: set[str] = set()
     generic_hit = False
 
     def _resolve_sym(raw: str) -> str:
         return _resolve_sym_ref(raw, import_map=import_map, local_types=local_types)
 
-    def _visit(expr: ast.AST) -> None:
+    def _visit(expr: ast.AST, active_tvs: frozenset[str]) -> None:
         nonlocal generic_hit
         if isinstance(expr, ast.Constant):
             if isinstance(expr.value, str):
                 try:
-                    _visit(ast.parse(expr.value, mode="eval").body)
+                    _visit(ast.parse(expr.value, mode="eval").body, active_tvs)
                 except SyntaxError:
                     return
             return
         if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.BitOr):
-            _visit(expr.left)
-            _visit(expr.right)
+            _visit(expr.left, active_tvs)
+            _visit(expr.right, active_tvs)
             return
         if isinstance(expr, ast.Subscript):
             base_name = dotted_name(expr.value)
@@ -443,17 +445,17 @@ def extract_type_refs(
                 generic_hit = True
             if tail in _WRAPPER_TYPES:
                 if tail == "Annotated" and isinstance(expr.slice, ast.Tuple) and expr.slice.elts:
-                    _visit(expr.slice.elts[0])
+                    _visit(expr.slice.elts[0], active_tvs)
                 else:
-                    _visit(expr.slice)
+                    _visit(expr.slice, active_tvs)
                 return
             if base_name:
-                _visit(expr.value)
-            _visit(expr.slice)
+                _visit(expr.value, active_tvs)
+            _visit(expr.slice, active_tvs)
             return
         if isinstance(expr, ast.Tuple):
             for elt in expr.elts:
-                _visit(elt)
+                _visit(elt, active_tvs)
             return
         if isinstance(expr, (ast.Name, ast.Attribute)):
             raw = dotted_name(expr)
@@ -465,8 +467,18 @@ def extract_type_refs(
                     seen.add(self_class_qname)
                     refs.append(self_class_qname)
                 return
-            if raw in typevar_names or tail in _GENERIC_ROOT_NAMES:
+            if raw in active_tvs or tail in _GENERIC_ROOT_NAMES:
                 generic_hit = True
+                return
+            if isinstance(expr, ast.Name) and type_aliases is not None and raw in type_aliases:
+                if raw in visited_aliases:
+                    return
+                alias_expr, alias_tvs = type_aliases[raw]
+                visited_aliases.add(raw)
+                try:
+                    _visit(alias_expr, typevar_names | alias_tvs)
+                finally:
+                    visited_aliases.discard(raw)
                 return
             if tail in BUILTIN_OR_STDLIB_TYPES:
                 return
@@ -475,7 +487,7 @@ def extract_type_refs(
                 seen.add(resolved)
                 refs.append(resolved)
 
-    _visit(annotation)
+    _visit(annotation, typevar_names)
     return tuple(refs), (generic_hit and not refs)
 
 

@@ -51,6 +51,7 @@ from codespine.ir.facts import (
 )
 from codespine.ir.health import HealthSummary, compute_health_summary
 from codespine.ir.hygiene import (
+    HYGIENE_SUPPRESSIBLE_TAGS,
     CloneGroup,
     CloneGroupDiff,
     CloneKind,
@@ -59,6 +60,8 @@ from codespine.ir.hygiene import (
     HygieneReport,
     HygieneSeverity,
     HygieneSummary,
+    HygieneSuppression,
+    HygieneSuppressionTag,
     OversizedFunction,
     OversizedFunctionDelta,
     compute_hygiene_summary,
@@ -125,11 +128,14 @@ __all__ = [
     "FrictionBreakdown",
     "FrictionSite",
     "FunctionFact",
+    "HYGIENE_SUPPRESSIBLE_TAGS",
     "HealthSummary",
     "HygieneDiff",
     "HygieneReport",
     "HygieneSeverity",
     "HygieneSummary",
+    "HygieneSuppression",
+    "HygieneSuppressionTag",
     "ImportFact",
     "KeyAccessFact",
     "MatchKind",

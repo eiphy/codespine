@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Protocol
 
 from codespine.ir.report import AnalysisReport, DataConcept
 from codespine.renderers._focus import DEAD_CODE_GUARDRAIL, dead_code_basis, verification_focus
@@ -58,7 +60,7 @@ def _format_overview(report: AnalysisReport) -> str:
                 f"| Debt per Module | {health.debt_per_module:.2f} |",
                 f"| Total Debt / Module | {total_dpm:.2f} |",
                 f"| Weighted Mean Friction | {health.weighted_mean_friction:.2f} |",
-                f"| Suppressed Concepts | {health.suppressed_count} |",
+                f"| Suppressed Findings | {health.suppressed_count} |",
                 f"| Exact Clones | {health.exact_clone_count} |",
                 f"| Structural / Near Clones | {health.structural_clone_count} |",
                 (
@@ -308,18 +310,44 @@ def _format_zombies(concepts: list[DataConcept], *, limit: int) -> str:
     return "\n".join(lines)
 
 
-def _format_suppressed_findings(concepts: list[DataConcept], *, limit: int) -> str:
+class _HygieneSuppressionView(Protocol):
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def tag(self) -> str: ...
+
+    @property
+    def reason(self) -> str: ...
+
+    @property
+    def source(self) -> str: ...
+
+
+def _format_suppressed_findings(
+    concepts: list[DataConcept],
+    *,
+    limit: int,
+    hygiene_suppressions: Sequence[_HygieneSuppressionView] = (),
+) -> str:
     rows = [
         (c.canonical_name, sup.tag, sup.reason, sup.source)
         for c in concepts
         for sup in c.suppressions
     ]
+    rows.extend((sup.symbol, sup.tag, sup.reason, sup.source) for sup in hygiene_suppressions)
     lines = ["## Suppressed Findings", ""]
     if not rows:
         lines.append("_No suppressed findings._")
         return "\n".join(lines)
     concept_cnt = sum(1 for c in concepts if c.suppressions)
-    lines.append(f"_{len(rows)} suppressed finding(s) across {concept_cnt} concept(s)._")
+    if hygiene_suppressions:
+        lines.append(
+            f"_{len(rows)} suppressed finding(s) across {concept_cnt} concept(s) "
+            f"and {len(hygiene_suppressions)} hygiene suppression(s)._"
+        )
+    else:
+        lines.append(f"_{len(rows)} suppressed finding(s) across {concept_cnt} concept(s)._")
     lines.extend(["", "| Concept | Tag | Reason | Source |", "| --- | --- | --- | --- |"])
     for canonical_name, tag, reason, source in rows[:limit]:
         safe_reason = reason.replace("|", "/")
@@ -423,7 +451,11 @@ class MarkdownRenderer:
         healthy_section = _format_healthy_zone(healthy, limit=min(10, len(healthy)) or 1)
         zombie_section = _format_zombies(zombies, limit=min(10, len(zombies)) or 1)
         suppressed_concepts = [c for c in report.concepts if c.suppressions]
-        suppressed_section = _format_suppressed_findings(suppressed_concepts, limit=20)
+        hygiene_suppressions = report.hygiene.suppressions
+        has_suppressed = bool(suppressed_concepts or hygiene_suppressions)
+        suppressed_section = _format_suppressed_findings(
+            suppressed_concepts, hygiene_suppressions=hygiene_suppressions, limit=20
+        )
         hygiene_section = _format_hygiene_section(report, limit=10)
         err_section = _format_parse_errors(report)
 
@@ -434,7 +466,9 @@ class MarkdownRenderer:
             boundary_section = _format_boundary_section(report, by_id=by_id, max_ep=4, max_cfg=5)
             healthy_section = _format_healthy_zone(healthy, limit=min(3, len(healthy)) or 1)
             zombie_section = _format_zombies(zombies, limit=min(3, len(zombies)) or 1)
-            suppressed_section = _format_suppressed_findings(suppressed_concepts, limit=5)
+            suppressed_section = _format_suppressed_findings(
+                suppressed_concepts, hygiene_suppressions=hygiene_suppressions, limit=5
+            )
             hygiene_section = _format_hygiene_section(report, limit=4)
 
         tail_parts = [healthy_section, zombie_section, suppressed_section]
@@ -485,14 +519,14 @@ class MarkdownRenderer:
             f"(~{_estimate_tokens(overview) + _estimate_tokens(healthy_section)} core tokens)._"
         )
         compact_tail = [overview, boundary_section, healthy_section, zombie_section]
-        if suppressed_concepts:
+        if has_suppressed:
             compact_tail.append(suppressed_section)
         compact_with_boundary = "\n\n".join(compact_tail)
         if len(compact_with_boundary) + len(compact_note) <= char_budget:
             return compact_with_boundary + compact_note
         minimal = [overview, healthy_section, zombie_section]
         if (
-            suppressed_concepts
+            has_suppressed
             and len("\n\n".join([*minimal, suppressed_section])) + len(compact_note) <= char_budget
         ):
             minimal.append(suppressed_section)

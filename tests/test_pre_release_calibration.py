@@ -570,7 +570,10 @@ def exercise_carriers(out_box: dict[str, object]) -> EnvelopeHolder:
 def test_architecture_line_cap_english_purity_and_repo_root_self_scan() -> None:
     src_root = REPO_ROOT / "src" / "codespine"
     allowed_ast_dir = (src_root / "parsers").resolve()
-    allowed_ast_extra = {(src_root / "analysis" / "hygiene.py").resolve()}
+    allowed_ast_extra = {
+        (src_root / "analysis" / "_hygiene_ast.py").resolve(),
+        (src_root / "analysis" / "hygiene.py").resolve(),
+    }
     cjk_re = re.compile(r"[\u4e00-\u9fff]")
 
     for py_file in sorted(src_root.rglob("*.py")):

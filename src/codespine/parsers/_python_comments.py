@@ -69,6 +69,9 @@ def _resolve_decorated_target_line(tokens: list[tokenize.TokenInfo], idx: int) -
 def extract_inline_suppressions(source: str) -> tuple[SuppressionFact, ...]:
     """Extract inline `# codespine: ignore` directives using Python's `tokenize`."""
 
+    if "codespine" not in source.lower():
+        return ()
+
     found: list[SuppressionFact] = []
     tokens: list[tokenize.TokenInfo] = []
     try:

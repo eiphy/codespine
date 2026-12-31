@@ -12,6 +12,7 @@ from codespine.analysis import (
     analyze_entrypoints_and_config,
     analyze_hygiene,
     cluster_concepts,
+    prepare_analysis_facts,
     score_concepts,
 )
 from codespine.analysis.clustering import is_test_module
@@ -463,8 +464,21 @@ def analyze_paths(
         entrypoints=merged_entrypoints,
         parse_errors=tuple(parse_errors),
     )
-    clusters = cluster_concepts(facts, config=effective_config)
-    boundary = analyze_entrypoints_and_config(clusters, facts, config=effective_config)
+    reexports, expanded_facts, lineage = prepare_analysis_facts(facts, config=effective_config)
+    clusters = cluster_concepts(
+        facts,
+        config=effective_config,
+        reexports=reexports,
+        expanded_facts=expanded_facts,
+        lineage=lineage,
+    )
+    boundary = analyze_entrypoints_and_config(
+        clusters,
+        facts,
+        config=effective_config,
+        reexports=reexports,
+        expanded_facts=expanded_facts,
+    )
     report = score_concepts(
         clusters,
         facts,
@@ -475,11 +489,14 @@ def analyze_paths(
         config=effective_config,
         component_mode=component_mode,
         warnings_sink=scope_warnings,
+        reexports=reexports,
+        expanded_facts=expanded_facts,
     )
     hygiene = analyze_hygiene(
         discovered,
         config=effective_config.hygiene,
         base_dir=effective_config.base_dir,
+        warnings_sink=scope_warnings,
     )
     updated_health = compute_health_summary(
         report.concepts,

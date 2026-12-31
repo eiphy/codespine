@@ -538,12 +538,18 @@ def analyze_entrypoints_and_config(
     *,
     hub_barriers: frozenset[str] | None = None,
     config: CodeSpineConfig | None = None,
+    reexports: Mapping[str, str] | None = None,
+    expanded_facts: CodeFacts | None = None,
 ) -> BoundaryAnalysis:
     """Evaluate entrypoint reachability, unreachable islands, config ingress & CONFIG_SPRAWL."""
 
     del hub_barriers
-    reexports = build_reexport_index(facts)
-    facts, _ = expand_and_apply_config(facts, reexports=reexports, config=config)
+    reexports = build_reexport_index(facts) if reexports is None else reexports
+    facts = (
+        expand_and_apply_config(facts, reexports=reexports, config=config)[0]
+        if expanded_facts is None
+        else expanded_facts
+    )
     config_modules = config.config_modules if config is not None else DEFAULT_CONFIG_MODULES
     fn_by_qname, fn_by_name = build_function_index(facts)
     mod_by_id = {m.module_id: m for m in facts.modules}

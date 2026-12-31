@@ -382,6 +382,76 @@ def _to_anchor_facts(lits: list[_AnchorLit]) -> tuple[AnchorFact, ...]:
     )
 
 
+def _run_anchor_scope(
+    stmts: list[ast.stmt],
+    collected: list[_AnchorLit],
+    *,
+    import_map: Mapping[str, str] | None,
+    dotted_name_fn: _DottedNameFn,
+    resolve_head_fn: _ResolveHeadFn,
+    exempt: bool,
+    is_module: bool,
+    cp_vars: set[str] | None = None,
+) -> _AnchorScope:
+    scope = _AnchorScope(
+        import_map,
+        dotted_name_fn=dotted_name_fn,
+        resolve_head_fn=resolve_head_fn,
+        exempt=exempt,
+        is_module=is_module,
+        configparser_vars=cp_vars,
+    )
+    scope.visit_stmts(stmts)
+    collected.extend(scope.lits)
+    return scope
+
+
+def _descend_anchor_scopes(
+    scope: _AnchorScope,
+    collected: list[_AnchorLit],
+    *,
+    import_map: Mapping[str, str] | None,
+    dotted_name_fn: _DottedNameFn,
+    resolve_head_fn: _ResolveHeadFn,
+    consts: Mapping[str, list[_AnchorLit]],
+    fn_anchors: dict[int, tuple[AnchorFact, ...]] | None = None,
+) -> None:
+    for node in scope.nested:
+        is_fn = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        cp_vars = (
+            _fn_configparser_params(
+                node,
+                import_map,
+                dotted_name_fn=dotted_name_fn,
+                resolve_head_fn=resolve_head_fn,
+            )
+            if is_fn
+            else None
+        )
+        child = _run_anchor_scope(
+            node.body,
+            collected,
+            import_map=import_map,
+            dotted_name_fn=dotted_name_fn,
+            resolve_head_fn=resolve_head_fn,
+            exempt=isinstance(node, ast.ClassDef),
+            is_module=False,
+            cp_vars=cp_vars,
+        )
+        const_lits = child.resolve(consts)
+        if fn_anchors is not None and is_fn:
+            fn_anchors[id(node)] = _to_anchor_facts([*child.lits, *const_lits])
+        _descend_anchor_scopes(
+            child,
+            collected,
+            import_map=import_map,
+            dotted_name_fn=dotted_name_fn,
+            resolve_head_fn=resolve_head_fn,
+            consts=consts,
+            fn_anchors=fn_anchors,
+        )
+
+
 def extract_module_anchors_impl(
     tree: ast.Module,
     *,
@@ -393,55 +463,26 @@ def extract_module_anchors_impl(
 
     collected: list[_AnchorLit] = []
     fn_anchors: dict[int, tuple[AnchorFact, ...]] = {}
-
-    def _run(
-        stmts: list[ast.stmt],
-        *,
-        exempt: bool,
-        is_module: bool,
-        cp_vars: set[str] | None = None,
-    ) -> _AnchorScope:
-        scope = _AnchorScope(
-            import_map,
-            dotted_name_fn=dotted_name_fn,
-            resolve_head_fn=resolve_head_fn,
-            exempt=exempt,
-            is_module=is_module,
-            configparser_vars=cp_vars,
-        )
-        scope.visit_stmts(stmts)
-        collected.extend(scope.lits)
-        return scope
-
-    top = _run(tree.body, exempt=False, is_module=True)
+    top = _run_anchor_scope(
+        tree.body,
+        collected,
+        import_map=import_map,
+        dotted_name_fn=dotted_name_fn,
+        resolve_head_fn=resolve_head_fn,
+        exempt=False,
+        is_module=True,
+    )
     consts = _module_path_consts(top, tree, dotted_name_fn=dotted_name_fn)
     top.resolve({})
-
-    def _descend(scope: _AnchorScope) -> None:
-        for node in scope.nested:
-            is_fn = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            cp_vars = (
-                _fn_configparser_params(
-                    node,
-                    import_map,
-                    dotted_name_fn=dotted_name_fn,
-                    resolve_head_fn=resolve_head_fn,
-                )
-                if is_fn
-                else None
-            )
-            child = _run(
-                node.body,
-                exempt=isinstance(node, ast.ClassDef),
-                is_module=False,
-                cp_vars=cp_vars,
-            )
-            const_lits = child.resolve(consts)
-            if is_fn:
-                fn_anchors[id(node)] = _to_anchor_facts([*child.lits, *const_lits])
-            _descend(child)
-
-    _descend(top)
+    _descend_anchor_scopes(
+        top,
+        collected,
+        import_map=import_map,
+        dotted_name_fn=dotted_name_fn,
+        resolve_head_fn=resolve_head_fn,
+        consts=consts,
+        fn_anchors=fn_anchors,
+    )
     return list(_to_anchor_facts(collected)), fn_anchors
 
 
@@ -465,50 +506,16 @@ def extract_anchors_impl(
         return anchors
 
     collected: list[_AnchorLit] = []
-
-    def _run(
-        stmts: list[ast.stmt],
-        *,
-        exempt: bool,
-        is_module: bool,
-        cp_vars: set[str] | None = None,
-    ) -> _AnchorScope:
-        scope = _AnchorScope(
-            import_map,
+    if isinstance(tree, ast.Module):
+        top = _run_anchor_scope(
+            tree.body,
+            collected,
+            import_map=import_map,
             dotted_name_fn=dotted_name_fn,
             resolve_head_fn=resolve_head_fn,
-            exempt=exempt,
-            is_module=is_module,
-            configparser_vars=cp_vars,
+            exempt=False,
+            is_module=True,
         )
-        scope.visit_stmts(stmts)
-        collected.extend(scope.lits)
-        return scope
-
-    def _descend(scope: _AnchorScope) -> None:
-        for node in scope.nested:
-            is_fn = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            cp_vars = (
-                _fn_configparser_params(
-                    node,
-                    import_map,
-                    dotted_name_fn=dotted_name_fn,
-                    resolve_head_fn=resolve_head_fn,
-                )
-                if is_fn
-                else None
-            )
-            child = _run(
-                node.body,
-                exempt=isinstance(node, ast.ClassDef),
-                is_module=False,
-                cp_vars=cp_vars,
-            )
-            child.resolve({})
-            _descend(child)
-
-    if isinstance(tree, ast.Module):
-        top = _run(tree.body, exempt=False, is_module=True)
         top.resolve({})
     else:
         is_def = isinstance(tree, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
@@ -523,13 +530,24 @@ def extract_anchors_impl(
             if isinstance(tree, (ast.FunctionDef, ast.AsyncFunctionDef))
             else None
         )
-        scope = _run(
+        scope = _run_anchor_scope(
             body,
+            collected,
+            import_map=import_map,
+            dotted_name_fn=dotted_name_fn,
+            resolve_head_fn=resolve_head_fn,
             exempt=isinstance(tree, ast.ClassDef),
             is_module=False,
             cp_vars=cp_vars,
         )
         scope.resolve({})
         if not skip_nested_defs:
-            _descend(scope)
+            _descend_anchor_scopes(
+                scope,
+                collected,
+                import_map=import_map,
+                dotted_name_fn=dotted_name_fn,
+                resolve_head_fn=resolve_head_fn,
+                consts={},
+            )
     return list(_to_anchor_facts(collected))

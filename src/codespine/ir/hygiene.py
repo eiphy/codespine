@@ -17,12 +17,14 @@ from codespine.ir._primitives import (
 
 CloneKind = Literal["exact_function", "exact_block", "structural_function", "near_function"]
 HygieneSeverity = Literal["hard", "advisory"]
+HygieneSuppressionTag = Literal["EXACT_CLONE", "OVERSIZED_FUNC"]
 
 _CLONE_KINDS: frozenset[str] = frozenset(
     {"exact_function", "exact_block", "structural_function", "near_function"}
 )
 _EXACT_CLONE_KINDS: frozenset[str] = frozenset({"exact_function", "exact_block"})
 _HYGIENE_SEVERITIES: frozenset[str] = frozenset({"hard", "advisory"})
+HYGIENE_SUPPRESSIBLE_TAGS: frozenset[str] = frozenset({"EXACT_CLONE", "OVERSIZED_FUNC"})
 
 
 def _expect_clone_kind(value: object, field_name: str) -> CloneKind:
@@ -37,6 +39,13 @@ def _expect_severity(value: object, field_name: str) -> HygieneSeverity:
     if raw not in _HYGIENE_SEVERITIES:
         raise ValueError(f"{field_name} invalid: {raw!r}")
     return cast(HygieneSeverity, raw)
+
+
+def _expect_hygiene_suppression_tag(value: object, field_name: str) -> HygieneSuppressionTag:
+    raw = expect_str(value, field_name)
+    if raw not in HYGIENE_SUPPRESSIBLE_TAGS:
+        raise ValueError(f"{field_name} invalid: {raw!r}")
+    return cast(HygieneSuppressionTag, raw)
 
 
 def _expect_opt_severity(value: object, field_name: str) -> HygieneSeverity | None:
@@ -174,6 +183,36 @@ class OversizedFunction:
 
 
 @dataclass(frozen=True, slots=True)
+class HygieneSuppression:
+    """Audited inline suppression applied to a hygiene clone or oversized finding."""
+
+    target_id: str
+    symbol: str
+    tag: HygieneSuppressionTag
+    reason: str
+    source: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "target_id": self.target_id,
+            "symbol": self.symbol,
+            "tag": self.tag,
+            "reason": self.reason,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, object]) -> HygieneSuppression:
+        return cls(
+            target_id=expect_str(data.get("target_id"), "HygieneSuppression.target_id"),
+            symbol=expect_str(data.get("symbol"), "HygieneSuppression.symbol"),
+            tag=_expect_hygiene_suppression_tag(data.get("tag"), "HygieneSuppression.tag"),
+            reason=expect_str(data.get("reason"), "HygieneSuppression.reason"),
+            source=expect_str(data.get("source"), "HygieneSuppression.source"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class HygieneSummary:
     """Aggregated implementation hygiene counters and deterministic hygiene debt score."""
 
@@ -182,6 +221,7 @@ class HygieneSummary:
     structural_clone_count: int = 0
     oversized_function_count: int = 0
     severe_oversized_count: int = 0
+    suppressed_count: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -190,6 +230,7 @@ class HygieneSummary:
             "structural_clone_count": self.structural_clone_count,
             "oversized_function_count": self.oversized_function_count,
             "severe_oversized_count": self.severe_oversized_count,
+            "suppressed_count": self.suppressed_count,
         }
 
     @classmethod
@@ -210,12 +251,16 @@ class HygieneSummary:
             severe_oversized_count=expect_nonneg_int(
                 data.get("severe_oversized_count", 0), "HygieneSummary.severe_oversized_count"
             ),
+            suppressed_count=expect_nonneg_int(
+                data.get("suppressed_count", 0), "HygieneSummary.suppressed_count"
+            ),
         )
 
 
 def compute_hygiene_summary(
     clones: Sequence[CloneGroup],
     oversized_functions: Sequence[OversizedFunction],
+    suppressions: Sequence[HygieneSuppression] = (),
 ) -> HygieneSummary:
     """Compute HygieneSummary deterministically from clone groups and oversized functions."""
 
@@ -245,6 +290,7 @@ def compute_hygiene_summary(
         structural_clone_count=structural_count,
         oversized_function_count=len(oversized_functions),
         severe_oversized_count=severe_count,
+        suppressed_count=len(suppressions),
     )
 
 
@@ -255,12 +301,14 @@ class HygieneReport:
     summary: HygieneSummary = field(default_factory=HygieneSummary)
     clones: tuple[CloneGroup, ...] = ()
     oversized_functions: tuple[OversizedFunction, ...] = ()
+    suppressions: tuple[HygieneSuppression, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
             "summary": self.summary.to_dict(),
             "clones": [group.to_dict() for group in self.clones],
             "oversized_functions": [fn.to_dict() for fn in self.oversized_functions],
+            "suppressions": [sup.to_dict() for sup in self.suppressions],
         }
 
     @classmethod
@@ -277,13 +325,26 @@ class HygieneReport:
                 expect_seq(data.get("oversized_functions", ()), "HygieneReport.oversized_functions")
             )
         )
+        suppressions = tuple(
+            HygieneSuppression.from_dict(
+                expect_mapping(item, f"HygieneReport.suppressions[{idx}]")
+            )
+            for idx, item in enumerate(
+                expect_seq(data.get("suppressions", ()), "HygieneReport.suppressions")
+            )
+        )
         raw_summary = data.get("summary")
         summary = (
             HygieneSummary.from_dict(expect_mapping(raw_summary, "HygieneReport.summary"))
             if raw_summary is not None
-            else compute_hygiene_summary(clones, oversized)
+            else compute_hygiene_summary(clones, oversized, suppressions)
         )
-        return cls(summary=summary, clones=clones, oversized_functions=oversized)
+        return cls(
+            summary=summary,
+            clones=clones,
+            oversized_functions=oversized,
+            suppressions=suppressions,
+        )
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,6 +13,7 @@ from codespine._cli_commands import resolve_git_base_report
 from codespine.analysis import analyze_entrypoints_and_config, cluster_concepts, score_concepts
 from codespine.analysis.scoring import _raw_spine_value
 from codespine.cli import main
+from codespine.compare.matching import normalize_report
 from codespine.config import CodeSpineConfig
 from codespine.ir.facts import (
     CodeFacts,
@@ -567,3 +568,212 @@ def render_doc(doc: SharedDoc) -> str:
     assert explicit_item.spine_score > legacy_item.spine_score
     assert legacy_item.spine_score == _expected_spine_score(legacy_item.spine_metrics, 0, 0)
     assert explicit_item.spine_score == _expected_spine_score(explicit_item.spine_metrics, 0, 2)
+
+
+def _init_committed_git_repo(repo: Path, files: dict[str, str]) -> Path:
+    _write_tree(repo, files)
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "tester@example.com")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "baseline")
+    return repo
+
+
+def test_git_base_aligns_workspace_config_scale_and_preserves_new_suppression(
+    tmp_path: Path, capsys
+) -> None:
+    repo = _init_committed_git_repo(
+        tmp_path / "repo_scale",
+        {
+            "pkg/__init__.py": "",
+            "pkg/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class Order:
+    order_id: str
+    symbol: str
+    qty: float
+""",
+            "pkg/shadow.py": """
+from dataclasses import dataclass
+
+@dataclass
+class OrderShadow:
+    order_id: str
+    symbol: str
+    qty: float
+    venue: str
+""",
+            "pkg/api.py": """
+from pkg.models import Order
+
+def accept(order: Order) -> str:
+    return order.order_id
+
+def summarize(order: Order) -> float:
+    return order.qty
+
+if __name__ == "__main__":
+    _ = accept(Order("1", "BTC", 1.0))
+""",
+            "pkg/legacy.py": """
+from dataclasses import dataclass
+
+@dataclass
+class LegacyDrop:
+    a: str
+    b: str
+""",
+        },
+    )
+
+    _, no_cfg_rep = analyze_paths([repo], AnalyzeOptions(min_modules=2, no_config=True))
+    no_cfg_order = _concept_by_name(no_cfg_rep, "Order")
+    assert no_cfg_order.zone == "local_friction"
+
+    # Add .codespine.toml (zero .py changes) whose components push Order across >= 45 hotspot line.
+    (repo / ".codespine.toml").write_text(
+        'preset = "default"\n'
+        'exclude = ["pkg/legacy.py"]\n'
+        'components = ["pkg.models", "pkg.shadow", "pkg.api"]\n',
+        encoding="utf-8",
+    )
+    _, with_cfg_rep = analyze_paths([repo], AnalyzeOptions(min_modules=2))
+    assert _concept_by_name(with_cfg_rep, "Order").zone == "refactor_hotspot"
+
+    capsys.readouterr()
+    diff_json = tmp_path / "diff_clean.json"
+    rc = main(["check", str(repo), "--base", "main", "--diff-json", str(diff_json)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    diff_data = json.loads(diff_json.read_text(encoding="utf-8"))
+    assert diff_data["failed_rules"] == []
+    assert diff_data["zone_transitions"] == []
+    assert diff_data["new_suppressions"] == []
+
+    # Adding [[suppress]] in workspace must keep baseline unsuppressed so audit still triggers.
+    (repo / ".codespine.toml").write_text(
+        'preset = "default"\n'
+        'exclude = ["pkg/legacy.py"]\n'
+        'components = ["pkg.models", "pkg.shadow", "pkg.api"]\n\n'
+        "[[suppress]]\n"
+        'concept = "Order"\n'
+        'tags = ["PARALLEL_SHADOWS"]\n'
+        'reason = "tracked cleanup"\n',
+        encoding="utf-8",
+    )
+    diff_sup_json = tmp_path / "diff_sup.json"
+    rc_sup = main(["check", str(repo), "--base", "main", "--diff-json", str(diff_sup_json)])
+    out_sup = capsys.readouterr().out
+    assert rc_sup == 0, out_sup
+    sup_data = json.loads(diff_sup_json.read_text(encoding="utf-8"))
+    assert len(sup_data["new_suppressions"]) == 1
+    assert sup_data["new_suppressions"][0]["canonical_name"] == "Order"
+    assert sup_data["new_suppressions"][0]["tag"] == "PARALLEL_SHADOWS"
+    assert "## New Suppressions (REVIEW REQUIRED)" in out_sup
+
+
+def test_git_base_multi_target_new_dir_and_single_pkg_init_anchors(
+    tmp_path: Path, capsys
+) -> None:
+    repo = _init_committed_git_repo(
+        tmp_path / "repo_targets",
+        {
+            "pkg_old/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class Trade:
+    trade_id: str
+    symbol: str
+    qty: float
+    venue: str
+""",
+            "pkg_old/shadow.py": """
+from dataclasses import dataclass
+from pkg_old.models import Trade
+
+@dataclass
+class TradeDto:
+    trade_id: str
+    symbol: str
+    qty: float
+    venue: str
+    tag: str
+
+def use_trade(t: Trade) -> str:
+    return t.trade_id
+""",
+            "src/my_pkg/__init__.py": "",
+            "src/my_pkg/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class LedgerEntry:
+    entry_id: str
+    amount: float
+""",
+            "src/my_pkg/service.py": """
+from src.my_pkg.models import LedgerEntry
+
+def post_entry(item: LedgerEntry) -> float:
+    return item.amount
+""",
+        },
+    )
+
+    # New peer target directory absent at git baseline must keep pkg_old normalized identically.
+    _write_tree(
+        repo / "pkg_new",
+        {
+            "fresh.py": """
+from dataclasses import dataclass
+
+@dataclass
+class FreshNote:
+    note_id: str
+    text: str
+"""
+        },
+    )
+    capsys.readouterr()
+    diff_json = tmp_path / "multi_diff.json"
+    rc = main(
+        [
+            "check",
+            str(repo / "pkg_old"),
+            str(repo / "pkg_new"),
+            "--base",
+            "main",
+            "--diff-json",
+            str(diff_json),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    diff_data = json.loads(diff_json.read_text(encoding="utf-8"))
+    assert diff_data["failed_rules"] == []
+    assert diff_data["zone_transitions"] == []
+    assert diff_data["moved_concepts"] == []
+    assert diff_data["new_friction_sites"] == []
+
+    # Single package with __init__.py keeps parent import root anchor (e.g. `src/my_pkg` -> `src`).
+    pkg_dir = repo / "src" / "my_pkg"
+    base_pkg_rep = resolve_git_base_report([pkg_dir], "main", AnalyzeOptions(min_modules=1))
+    _, head_pkg_rep = analyze_paths([pkg_dir], AnalyzeOptions(min_modules=1))
+    assert Path(base_pkg_rep.targets[0]).name == "src"
+    assert Path(head_pkg_rep.targets[0]).name == "src"
+    assert {
+        c.concept_id: [sh.file_path for sh in c.shells]
+        for c in normalize_report(base_pkg_rep).concepts
+    } == {
+        c.concept_id: [sh.file_path for sh in c.shells]
+        for c in normalize_report(head_pkg_rep).concepts
+    }
+
+    single_file_base = resolve_git_base_report(
+        [pkg_dir / "models.py"], "main", AnalyzeOptions(min_modules=1)
+    )
+    assert Path(single_file_base.targets[0]).name == "src"

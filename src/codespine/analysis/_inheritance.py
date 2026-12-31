@@ -12,8 +12,8 @@ from codespine.analysis._models import (
     IGNORED_ALIASES,
     ClusterShell,
     UnionFind,
+    make_typed_shell,
     module_component_id,
-    module_root_scope,
     resolve_type_ref,
 )
 from codespine.ir.boundary import BEHAVIOR_CLASS_SUFFIXES
@@ -72,23 +72,8 @@ def _build_parent_graph(
     entries: dict[str, tuple[ModuleFacts, TypeFact]] = {}
 
     for mod in facts.modules:
-        comp_id = module_component_id(mod)
-        root_scope = module_root_scope(mod)
         for tf in mod.types:
-            shell = ClusterShell(
-                shell_kind="typed",
-                identifier=tf.qualified_name,
-                name=tf.name,
-                detail_kind=tf.kind,
-                module_id=mod.module_id,
-                package_id=mod.package_id,
-                component_id=comp_id,
-                root_scope=root_scope,
-                file_path=mod.file_path,
-                line=tf.line,
-                fields=tf.fields,
-                type_fact=tf,
-            )
+            shell = make_typed_shell(mod, tf)
             all_qnames[tf.qualified_name] = shell
             all_names[tf.name].append(shell)
             entries[tf.qualified_name] = (mod, tf)

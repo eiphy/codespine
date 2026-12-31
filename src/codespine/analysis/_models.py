@@ -99,6 +99,7 @@ __all__ = [
     "ClusterSite",
     "ConceptCluster",
     "UnionFind",
+    "make_typed_shell",
     "build_function_index",
     "build_reexport_index",
     "build_serialization_qnames",
@@ -309,6 +310,24 @@ def weighted_jaccard(a: set[str], b: set[str], weights: dict[str, float]) -> flo
     return inter / union if union > 0.0 else 0.0
 
 
+def make_typed_shell(mod: ModuleFacts, tf: TypeFact) -> ClusterShell:
+    """Construct a typed ClusterShell entry from a module and TypeFact."""
+    return ClusterShell(
+        shell_kind="typed",
+        identifier=tf.qualified_name,
+        name=tf.name,
+        detail_kind=tf.kind,
+        module_id=mod.module_id,
+        package_id=mod.package_id,
+        component_id=module_component_id(mod),
+        root_scope=module_root_scope(mod),
+        file_path=mod.file_path,
+        line=tf.line,
+        fields=tf.fields,
+        type_fact=tf,
+    )
+
+
 def build_type_resolver(
     facts: CodeFacts,
 ) -> tuple[dict[str, ClusterShell], dict[str, list[ClusterShell]], int]:
@@ -318,26 +337,11 @@ def build_type_resolver(
     by_name: dict[str, list[ClusterShell]] = defaultdict(list)
     excluded_non_data = 0
     for mod in facts.modules:
-        comp_id = module_component_id(mod)
-        root_scope = module_root_scope(mod)
         for tf in mod.types:
             if tf.role in EXCLUDED_ROLES:
                 excluded_non_data += 1
                 continue
-            shell = ClusterShell(
-                shell_kind="typed",
-                identifier=tf.qualified_name,
-                name=tf.name,
-                detail_kind=tf.kind,
-                module_id=mod.module_id,
-                package_id=mod.package_id,
-                component_id=comp_id,
-                root_scope=root_scope,
-                file_path=mod.file_path,
-                line=tf.line,
-                fields=tf.fields,
-                type_fact=tf,
-            )
+            shell = make_typed_shell(mod, tf)
             by_qname[tf.qualified_name] = shell
             by_name[tf.name].append(shell)
     return by_qname, by_name, excluded_non_data

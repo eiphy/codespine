@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import io
 import json
+import subprocess
+import tarfile
 from pathlib import Path
 
+import pytest
+
 from codespine import AnalyzeOptions, analyze_paths
+from codespine._git_snapshot import (
+    GitSnapshotError,
+    _extract_archive_to_dir,
+    checkout_git_snapshot,
+)
 from codespine.cli import main
 
 
@@ -210,3 +220,57 @@ def test_cli_bundle_dir_standalone_combined_and_error(tmp_path: Path, capsys) ->
     rc_err = main(["analyze", str(tmp_path), "--bundle-dir", str(bad_file)])
     assert rc_err == 2
     assert "failed writing output artifact" in capsys.readouterr().err
+
+
+def test_checkout_git_snapshot_skips_non_source_assets_and_validates_unsafe_tar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "snap_repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "assets").mkdir(parents=True)
+    (repo / "bench").mkdir(parents=True)
+    (repo / "docs").mkdir(parents=True)
+    (repo / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "pkg" / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (repo / ".codespine.toml").write_text('preset = "default"\n', encoding="utf-8")
+    (repo / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (repo / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
+    (repo / "assets" / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKE")
+    (repo / "bench" / "huge.json").write_text('{"k": 1}\n', encoding="utf-8")
+    (repo / "docs" / "notes.md").write_text("# readme\n", encoding="utf-8")
+
+    subprocess.run(["git", "-C", str(repo), "init", "-b", "main"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "Tester"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True)
+
+    with checkout_git_snapshot((repo,), "main") as snap:
+        root = snap.snapshot_root
+        assert (root / "pkg" / "mod.py").is_file()
+        assert (root / ".codespine.toml").is_file()
+        assert (root / "pyproject.toml").is_file()
+        assert (root / ".gitignore").is_file()
+        assert not (root / "assets" / "logo.png").exists()
+        assert not (root / "bench" / "huge.json").exists()
+        assert not (root / "docs" / "notes.md").exists()
+
+    # Non-Python unsafe tar entries (e.g. traversal .png) must still fail full member validation.
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as tf:
+        info = tarfile.TarInfo("../../evil.png")
+        payload = b"bad"
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    raw_tar = buf.getvalue()
+
+    def _fake_git_archive(cmd, stdout=None, stderr=None, check=False):
+        if stdout is not None:
+            stdout.write(raw_tar)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr("codespine._git_snapshot.subprocess.run", _fake_git_archive)
+    dest = tmp_path / "unsafe_dest"
+    dest.mkdir()
+    with pytest.raises(GitSnapshotError, match="Path traversal"):
+        _extract_archive_to_dir(repo, "main", dest)

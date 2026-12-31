@@ -6,7 +6,15 @@ import ast
 import tomllib
 from pathlib import Path
 
+import pytest
+
+import codespine.analysis
+import codespine.analysis.clustering
+import codespine.analysis.entrypoints
+import codespine.analysis.scoring
 from codespine.analysis import analyze_facts
+from codespine.compare import compare_reports
+from codespine.config import CodeSpineConfig
 from codespine.ir.facts import (
     FACTS_SCHEMA_VERSION,
     CodeFacts,
@@ -271,11 +279,12 @@ def export_e(account_balance: AccountBalance) -> str:
 
 def test_zero_runtime_deps_and_strict_dependency_dag() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.2.0"
+    assert pyproject["project"]["version"] == "0.2.1"
     assert pyproject["project"]["dependencies"] == []
 
     src_root = REPO_ROOT / "src" / "codespine"
     allowed_ast_files = {
+        (src_root / "analysis" / "_hygiene_ast.py").resolve(),
         (src_root / "analysis" / "hygiene.py").resolve(),
         (src_root / "parsers" / "python.py").resolve(),
         (src_root / "parsers" / "_python_body.py").resolve(),
@@ -2066,3 +2075,226 @@ def join_quotes(frame):
     )
     assert "SCHEMA_CHURN" not in by_cid["c_table"].pattern_tags
     assert by_cid["c_table"].friction_breakdown.schema_churn == 0.0
+
+
+def test_cross_boundary_private_func_param_root_triggers_private_bypass(
+    tmp_path: Path,
+) -> None:
+    base_dir = _write_tree(
+        tmp_path / "base_repo",
+        {
+            "pkg_a/__init__.py": "",
+            "pkg_a/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class Order:
+    order_id: str
+    symbol: str
+    qty: float
+
+@dataclass
+class SideNote:
+    note_id: str
+    text: str
+""",
+            "pkg_a/_internal.py": """
+from pkg_a.models import Order, SideNote
+
+def _validate_order(order: Order) -> bool:
+    return order.qty > 0
+
+def _format_and_return(note: SideNote) -> Order:
+    return Order(order_id=note.note_id, symbol="BTC", qty=1.0)
+""",
+            "pkg_b/__init__.py": "",
+            "pkg_b/api.py": """
+from pkg_a.models import Order
+
+def submit(order: Order) -> bool:
+    return order.qty > 0
+""",
+        },
+    )
+    head_dir = _write_tree(
+        tmp_path / "head_repo",
+        {
+            "pkg_a/__init__.py": "",
+            "pkg_a/models.py": (base_dir / "pkg_a/models.py").read_text(encoding="utf-8"),
+            "pkg_a/_internal.py": (base_dir / "pkg_a/_internal.py").read_text(encoding="utf-8"),
+            "pkg_b/__init__.py": "",
+            "pkg_b/api.py": """
+from pkg_a.models import Order
+from pkg_a._internal import _validate_order
+
+def submit(order: Order) -> bool:
+    return _validate_order(order)
+""",
+        },
+    )
+    cfg = CodeSpineConfig(components=("pkg_a", "pkg_b"))
+    _, base_rep = analyze_paths([base_dir], AnalyzeOptions(min_modules=2, config=cfg))
+    _, head_rep = analyze_paths([head_dir], AnalyzeOptions(min_modules=2, config=cfg))
+
+    by_name = {c.canonical_name: c for c in head_rep.concepts}
+    assert "Order" in by_name
+    order_concept = by_name["Order"]
+    assert "PRIVATE_BYPASS" in order_concept.pattern_tags
+    assert any(
+        s.kind == "private_bypass" and s.symbol == "_validate_order"
+        for s in order_concept.friction_sites
+    )
+    diff = compare_reports(base_rep, head_rep, fail_on=("new-private-bypass",))
+    assert not diff.gate_passed
+    assert "new-private-bypass" in diff.failed_rules
+
+    # Return-type concept precedence stays ahead of owned param fallback when both exist.
+    prec_dir = _write_tree(
+        tmp_path / "prec_repo",
+        {
+            "pkg_a/__init__.py": "",
+            "pkg_a/models.py": (base_dir / "pkg_a/models.py").read_text(encoding="utf-8"),
+            "pkg_a/_internal.py": (base_dir / "pkg_a/_internal.py").read_text(encoding="utf-8"),
+            "pkg_b/__init__.py": "",
+            "pkg_b/api.py": """
+from pkg_a.models import Order, SideNote
+from pkg_a._internal import _format_and_return
+
+def run(note: SideNote) -> Order:
+    return _format_and_return(note)
+""",
+        },
+    )
+    _, prec_rep = analyze_paths([prec_dir], AnalyzeOptions(min_modules=2, config=cfg))
+    prec_by_name = {c.canonical_name: c for c in prec_rep.concepts}
+    assert "PRIVATE_BYPASS" in prec_by_name["Order"].pattern_tags
+    assert "PRIVATE_BYPASS" not in prec_by_name["SideNote"].pattern_tags
+
+
+def test_pep695_generic_class_and_recursive_type_alias_extraction(tmp_path: Path) -> None:
+    src = _write_tree(
+        tmp_path / "pep695_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class Order:
+    order_id: str
+
+@dataclass
+class LineItem:
+    sku: str
+
+class Page[T]:
+    items: list[T]
+    owner: Order
+    node: "JsonVal"
+
+    def head(self) -> T:
+        return self.items[0]
+
+    def zip_with[U](self, item: T, extra: U, order: Order) -> U:
+        return extra
+
+type OrderOrItem = Order | LineItem
+type Boxed[T] = list[T] | LineItem
+type JsonVal = list[JsonVal] | dict[str, JsonVal] | Order
+type MutualA = MutualB | Order
+type MutualB = MutualA | LineItem
+type PureCycle = list[PureCycle]
+
+def consume(
+    payload: OrderOrItem,
+    boxed: Boxed[int],
+    data: JsonVal,
+    cyc: MutualA,
+    dead: PureCycle,
+) -> JsonVal:
+    return data
+""",
+        },
+    )
+    facts, _ = analyze_paths([src], AnalyzeOptions(min_modules=1))
+    mod = next(m for m in facts.modules if m.module_id == "pkg.models")
+    page_type = next(t for t in mod.types if t.name == "Page")
+    assert page_type.field_type_refs["owner"] == ("pkg.models.Order",)
+    assert page_type.field_type_refs["node"] == ("pkg.models.Order",)
+    assert "items" not in page_type.field_type_refs
+    all_field_refs = {ref for refs in page_type.field_type_refs.values() for ref in refs}
+    assert not any(ref.endswith("T") for ref in all_field_refs)
+
+    fns = {f.qualified_name: f for f in mod.functions}
+    assert fns["pkg.models.Page.head"].return_type_refs == ()
+    zip_fn = fns["pkg.models.Page.zip_with"]
+    assert zip_fn.return_type_refs == ()
+    zip_params = {p.name: p.type_refs for p in zip_fn.params}
+    assert zip_params["item"] == ()
+    assert zip_params["extra"] == ()
+    assert zip_params["order"] == ("pkg.models.Order",)
+
+    consume_fn = fns["pkg.models.consume"]
+    c_params = {p.name: p.type_refs for p in consume_fn.params}
+    assert c_params["payload"] == ("pkg.models.Order", "pkg.models.LineItem")
+    assert c_params["boxed"] == ("pkg.models.LineItem",)
+    assert c_params["data"] == ("pkg.models.Order",)
+    assert c_params["cyc"] == ("pkg.models.LineItem", "pkg.models.Order")
+    assert c_params["dead"] == ()
+    assert consume_fn.return_type_refs == ("pkg.models.Order",)
+
+
+def test_single_pass_reexport_and_config_expansion_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src = _write_tree(
+        tmp_path / "perf_repo",
+        {
+            "pkg_a/__init__.py": "from pkg_a.models import Asset\n",
+            "pkg_a/models.py": """
+from dataclasses import dataclass
+
+@dataclass
+class Asset:
+    asset_id: str
+    symbol: str
+""",
+            "pkg_b/__init__.py": "",
+            "pkg_b/use.py": """
+from pkg_a import Asset
+
+def read_asset(a: Asset) -> str:
+    return a.symbol
+""",
+        },
+    )
+    from codespine.analysis._config_apply import expand_and_apply_config as orig_expand
+    from codespine.analysis._models import build_reexport_index as orig_reexport
+
+    counts = {"reexport": 0, "expand": 0}
+
+    def counted_reexport(*args, **kwargs):
+        counts["reexport"] += 1
+        return orig_reexport(*args, **kwargs)
+
+    def counted_expand(*args, **kwargs):
+        counts["expand"] += 1
+        return orig_expand(*args, **kwargs)
+
+    for mod in (
+        codespine.analysis,
+        codespine.analysis.clustering,
+        codespine.analysis.entrypoints,
+        codespine.analysis.scoring,
+    ):
+        monkeypatch.setattr(mod, "build_reexport_index", counted_reexport)
+        if hasattr(mod, "expand_and_apply_config"):
+            monkeypatch.setattr(mod, "expand_and_apply_config", counted_expand)
+
+    facts, _ = analyze_paths([src], AnalyzeOptions(min_modules=2))
+    assert counts == {"reexport": 1, "expand": 1}
+
+    counts["reexport"] = 0
+    counts["expand"] = 0
+    analyze_facts(facts, min_modules=2)
+    assert counts == {"reexport": 1, "expand": 1}

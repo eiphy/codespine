@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from codespine.ir.diff import (
     CloneGroupDiff,
@@ -230,6 +231,26 @@ def _section_new_zombies(report: DiffReport) -> list[str]:
     return lines
 
 
+class _CloneSiteView(Protocol):
+    @property
+    def module_id(self) -> str: ...
+
+    @property
+    def symbol(self) -> str: ...
+
+
+def _is_single_private_ident(name: str) -> bool:
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
+
+
+def _is_public_or_same_pkg(existing: _CloneSiteView, new_site: _CloneSiteView) -> bool:
+    if existing.module_id.rpartition(".")[0] == new_site.module_id.rpartition(".")[0]:
+        return True
+    if any(_is_single_private_ident(seg) for seg in existing.module_id.split(".") if seg):
+        return False
+    return not any(_is_single_private_ident(seg) for seg in existing.symbol.split(".") if seg)
+
+
 def _format_clone_diff_line(clone: CloneGroupDiff, *, is_worsened: bool) -> str:
     new_locs = ", ".join(
         f"`{s.file_path}:{s.line}-{s.end_line}` (`{s.symbol}`)" for s in clone.new_sites[:4]
@@ -245,9 +266,18 @@ def _format_clone_diff_line(clone: CloneGroupDiff, *, is_worsened: bool) -> str:
         if len(clone.existing_sites) > 4:
             existing_locs += f" (+{len(clone.existing_sites) - 4} more)"
         if new_locs and existing_locs:
+            can_reuse = any(
+                all(_is_public_or_same_pkg(ex, nw) for nw in clone.new_sites)
+                for ex in clone.existing_sites
+            )
+            guidance = (
+                f"reuse existing at {existing_locs}"
+                if can_reuse
+                else f"extract shared public helper from {existing_locs}"
+            )
             return (
                 f"- **Added clone copy** (`{kind_lbl}`, {clone.exec_lines} exec lines, "
-                f"sim={clone.similarity:.2f}): new {new_locs}; reuse existing at {existing_locs}"
+                f"sim={clone.similarity:.2f}): new {new_locs}; {guidance}"
             )
         target_locs = new_locs or existing_locs
         return (

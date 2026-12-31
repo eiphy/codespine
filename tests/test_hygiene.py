@@ -1,4 +1,4 @@
-"""Focused tests for v0.2.0 Implementation Hygiene, unified debt, and dual-track gating."""
+"""Focused tests for v0.2.1 Implementation Hygiene, unified debt, and dual-track gating."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from codespine import (
     compare_reports,
 )
 from codespine.cli import main
-from codespine.config import ConfigError, HygieneConfig, load_config
+from codespine.config import ConfigError, HygieneConfig, load_config, render_init_template
 from codespine.ir.diff import DIFF_SCHEMA_VERSION, DiffReport
 from codespine.ir.hygiene import (
     CloneGroup,
@@ -55,6 +55,7 @@ def _make_branched_function(
     branches_target: int,
     extra_flat_lines: int = 0,
     data_table_lines: int = 0,
+    step_salt: int = 0,
 ) -> str:
     lines = [
         f"def {name}(items: list[int], mode: str) -> int:",
@@ -70,10 +71,10 @@ def _make_branched_function(
         lines.append("    }")
         lines.append("    total += len(LOOKUP)")
     for idx in range(max(0, branches_target - 1)):
-        lines.append(f"    if len(items) > {idx}:")
-        lines.append(f"        total += items[0] + {idx}")
+        lines.append(f"    if len(items) > {idx + step_salt}:")
+        lines.append(f"        total += items[0] + {idx + step_salt}")
     for idx in range(extra_flat_lines):
-        lines.append(f"    total += {idx + 1}")
+        lines.append(f"    total += {idx + 1 + step_salt}")
     lines.append("    return total")
     return "\n".join(lines) + "\n"
 
@@ -182,13 +183,23 @@ def test_strict_exact_function_clones_alpha_rename_literals_and_severity(tmp_pat
         for g in clones
     )
 
-    # Same-file-only duplicate in isolation produces zero clones
+    # Same-file-only duplicate detects exact_function by default and hides when disabled
     single_repo = _write_tree(
         tmp_path / "single_repo",
         {"only.py": same_file},
     )
     _, single_rep = analyze_paths([single_repo], AnalyzeOptions(min_modules=1))
-    assert single_rep.hygiene.clones == ()
+    assert any(
+        g.kind == "exact_function"
+        and g.severity == "hard"
+        and {s.symbol for s in g.sites} == {"compute_alpha", "compute_alpha_dup"}
+        for g in single_rep.hygiene.clones
+    )
+    (single_repo / ".codespine.toml").write_text(
+        "[hygiene]\ninclude_intra_file = false\n", encoding="utf-8"
+    )
+    _, single_rep_disabled = analyze_paths([single_repo], AnalyzeOptions(min_modules=1))
+    assert single_rep_disabled.hygiene.clones == ()
 
 
 def test_exact_block_containment_pruning_and_sliding_window_merging(tmp_path: Path) -> None:
@@ -562,7 +573,9 @@ def test_incremental_hygiene_diff_thresholds_and_recommended_gate(tmp_path: Path
             + "\n"
             + base_god
             + "\n"
-            + _make_branched_function("new_mid_fn", branches_target=16, extra_flat_lines=300),
+            + _make_branched_function(
+                "new_mid_fn", branches_target=16, extra_flat_lines=300, step_salt=5000
+            ),
             "pkg/b.py": base_clone_b,
         },
     )
@@ -633,6 +646,8 @@ exact_clone_gate_lines = 15
         "[hygiene]\nnear_clone_similarity = 0.0\n",
         "[hygiene]\nnear_clone_similarity = true\n",
         '[hygiene]\nexclude = "not_a_list"\n',
+        '[hygiene]\ninclude_intra_file = "yes"\n',
+        "[hygiene]\ninclude_intra_file = 1\n",
     ]
     for bad in bad_toml_cases:
         (repo / ".codespine.toml").write_text(bad, encoding="utf-8")
@@ -776,7 +791,8 @@ exact_clone_gate_lines = 15
 
 
 def test_ast_normalization_scope_branch_boundaries_and_include_flags(tmp_path: Path) -> None:
-    from codespine.analysis.hygiene import _tokenize_code_lines, analyze_hygiene
+    from codespine.analysis._hygiene_ast import _extract_code_lines
+    from codespine.analysis.hygiene import analyze_hygiene
     from codespine.discovery import DiscoveredFile
 
     clone_src = _make_clone_body("shared_logic", "sl", stmt_count=6)
@@ -865,7 +881,7 @@ def test_ast_normalization_scope_branch_boundaries_and_include_flags(tmp_path: P
     assert struct_clones[0].severity == "advisory"
 
     # Branches count (IfExp, BoolOp, Try/ExceptHandler, Match/case, comprehension) without
-    # penetrating nested def / class / lambda; multiline f-string span via _tokenize_code_lines.
+    # penetrating nested def / class / lambda; multiline f-string span via _extract_code_lines.
     branch_file = tmp_path / "branch_mod.py"
     branch_src = "\n".join(
         [
@@ -898,7 +914,7 @@ def test_ast_normalization_scope_branch_boundaries_and_include_flags(tmp_path: P
     )
     branch_file.write_text(branch_src, encoding="utf-8")
     # Check multiline f-string lines (22..24) are included in code_lines
-    code_lines = _tokenize_code_lines(branch_src)
+    code_lines = _extract_code_lines(branch_src)
     assert {22, 23, 24}.issubset(code_lines)
     # 1 base + IfExp(val) + BoolOp(2) + ListComp(1+1) + 2 Except + 2 Match + IfExp(return) = 11
     hyg_rep = analyze_hygiene(
@@ -956,29 +972,29 @@ def test_hygiene_ast_serializer_no_deepcopy_and_boundaries(tmp_path: Path) -> No
 
     from codespine.analysis.hygiene import _serialize_normalized
 
-    hygiene_path = (
-        Path(__file__).resolve().parents[1] / "src" / "codespine" / "analysis" / "hygiene.py"
-    )
-    hygiene_tree = ast.parse(hygiene_path.read_text(encoding="utf-8"))
-    imported = {
-        alias.name
-        for node in ast.walk(hygiene_tree)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-    } | {
-        node.module or ""
-        for node in ast.walk(hygiene_tree)
-        if isinstance(node, ast.ImportFrom)
-    }
-    assert "copy" not in imported
-    attr_calls = {
-        node.attr for node in ast.walk(hygiene_tree) if isinstance(node, ast.Attribute)
-    }
-    assert "deepcopy" not in attr_calls
-    assert "dump" not in attr_calls
-    assert "_AstAlphaNormalizer" not in {
-        node.name for node in ast.walk(hygiene_tree) if isinstance(node, ast.ClassDef)
-    }
+    analysis_dir = Path(__file__).resolve().parents[1] / "src" / "codespine" / "analysis"
+    for mod_name in ("hygiene.py", "_hygiene_ast.py"):
+        mod_tree = ast.parse((analysis_dir / mod_name).read_text(encoding="utf-8"))
+        imported = {
+            alias.name
+            for node in ast.walk(mod_tree)
+            if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            node.module or ""
+            for node in ast.walk(mod_tree)
+            if isinstance(node, ast.ImportFrom)
+        }
+        assert "copy" not in imported
+        assert "tokenize" not in imported
+        attr_calls = {
+            node.attr for node in ast.walk(mod_tree) if isinstance(node, ast.Attribute)
+        }
+        assert "deepcopy" not in attr_calls
+        assert "dump" not in attr_calls
+        assert "_AstAlphaNormalizer" not in {
+            node.name for node in ast.walk(mod_tree) if isinstance(node, ast.ClassDef)
+        }
 
     def _digest(src: str, locals_set: frozenset[str] = frozenset(), *, strip: bool = False) -> str:
         return _serialize_normalized(ast.parse(src).body, locals_set, strip_literals=strip)[0]
@@ -1028,18 +1044,22 @@ def test_hygiene_ast_serializer_no_deepcopy_and_boundaries(tmp_path: Path) -> No
     }) == 3
 
     # PEP 695 TypeAlias and TypeVar/ParamSpec/TypeVarTuple distinction and counts
+    import sys
+
     ta_info = _serialize_normalized(
         ast.parse("type AliasA = int").body, frozenset(), strip_literals=False
     )
     assert ta_info[1] == 5
     assert _digest("type AliasA = list[int]") != _digest("type AliasB = list[int]")
-    assert len({
-        _digest("type _A[T: int] = int"),
-        _digest("type _A[T = int] = int"),
-        _digest("type _A[T] = int"),
-    }) == 3
+    assert _digest("type _A[T: int] = int") != _digest("type _A[T] = int")
     assert _digest("type _A[**P] = int") != _digest("type _A[*Ts] = int")
-    assert _digest("type _A[**P = [int]] = int") != _digest("type _A[**P] = int")
+    if sys.version_info >= (3, 13):
+        assert len({
+            _digest("type _A[T: int] = int"),
+            _digest("type _A[T = int] = int"),
+            _digest("type _A[T] = int"),
+        }) == 3
+        assert _digest("type _A[**P = [int]] = int") != _digest("type _A[**P] = int")
 
     # Static annotations are excluded from clone AST digests, while decorators and defaults stay
     assert _digest(
@@ -1505,3 +1525,1752 @@ def test_single_stmt_wrappers_skipped_but_single_compound_blocks_detected(
     assert frozenset({"load_safe_a", "load_safe_b"}) in detected_pairs
     assert frozenset({"route_branch_a", "route_branch_b"}) in detected_pairs
     assert all(g.severity == "hard" for g in exact_fn_groups)
+
+
+
+def test_include_intra_file_template_and_comments_fast_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tokenize
+
+    from codespine.parsers._python_comments import extract_inline_suppressions
+
+    template = render_init_template()
+    assert "# include_intra_file = true" in template
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("tokenize.generate_tokens should be skipped without codespine keyword")
+
+    monkeypatch.setattr(tokenize, "generate_tokens", _boom)
+    assert extract_inline_suppressions("def clean(x: int) -> int:\n    return x + 1\n") == ()
+
+    monkeypatch.undo()
+    supps = extract_inline_suppressions("x = 1  # codespine: ignore[UNUSED_SYMBOL]\n")
+    assert len(supps) == 1
+    assert supps[0].tags == ("UNUSED_SYMBOL",)
+
+
+def test_variable_insertion_resilience_dead_assign_and_v0_collision(tmp_path: Path) -> None:
+    body_lines = [
+        "    acc = 0",
+        "    bias = 3",
+        "    for idx, val in enumerate(items):",
+        "        step = (val + idx) * factor + bias",
+        "        if step > 10:",
+        "            acc += step - 2",
+        "        elif step > 4:",
+        "            acc += step + 1",
+        "        else:",
+        "            acc += idx",
+        "        if acc > 50:",
+        "            acc -= bias",
+        "        acc = acc ^ (idx + factor)",
+        "        if val % 2 == 0:",
+        "            acc += val + idx",
+        "        else:",
+        "            acc += bias + idx",
+        "        acc += len(items) + factor",
+        "    return acc",
+    ]
+    base_fn = "\n".join(
+        ["def score_base(items: list[int], factor: int) -> int:", *body_lines, ""]
+    )
+    dead_fn = "\n".join(
+        [
+            "def score_dead(items: list[int], factor: int) -> int:",
+            '    tag = "v2"',
+            "    _ = 0",
+            *body_lines,
+            "",
+        ]
+    )
+    dead_repo = _write_tree(
+        tmp_path / "dead_assign_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": base_fn, "pkg/b.py": dead_fn},
+    )
+    _, rep_dead = analyze_paths([dead_repo], AnalyzeOptions(min_modules=1))
+    assert any(g.kind == "exact_function" and g.severity == "hard" for g in rep_dead.hygiene.clones)
+
+    # Closure-captured outer literal must NOT be stripped as dead assign
+    closure_a = "\n".join(
+        [
+            "def outer_a(items: list[int], factor: int) -> int:",
+            '    captured = "alpha_v1"',
+            "    def _read() -> str:",
+            "        return captured",
+            *body_lines[:-1],
+            "    return acc + len(_read())",
+            "",
+        ]
+    )
+    closure_b = closure_a.replace("outer_a", "outer_b").replace('"alpha_v1"', '"beta_v2"')
+    closure_repo = _write_tree(
+        tmp_path / "closure_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": closure_a, "pkg/b.py": closure_b},
+    )
+    _, rep_closure = analyze_paths([closure_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "exact_function" for g in rep_closure.hygiene.clones)
+
+    # Prepended param + local + mid-loop temp split keep near_function Jaccard >= 0.78 / >= 0.85
+    param_only_fn = "\n".join(
+        [
+            "def score_param(ctx: str, items: list[int], factor: int) -> int:",
+            *body_lines,
+            "",
+        ]
+    )
+    param_local_fn = "\n".join(
+        [
+            "def score_shifted(ctx: str, items: list[int], factor: int) -> int:",
+            "    prep_len = len(ctx)",
+            *body_lines[:-1],
+            "    return acc + prep_len",
+            "",
+        ]
+    )
+    split_loop_lines = [
+        line.replace(
+            "step = (val + idx) * factor + bias",
+            "raw_sum = val + idx\n        step = raw_sum * factor + bias",
+        )
+        for line in body_lines
+    ]
+    split_loop_fn = "\n".join(
+        ["def score_split(items: list[int], factor: int) -> int:", *split_loop_lines, ""]
+    )
+    param_repo = _write_tree(
+        tmp_path / "param_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": base_fn, "pkg/b.py": param_only_fn},
+    )
+    _, rep_param = analyze_paths([param_repo], AnalyzeOptions(min_modules=1))
+    near_param = [g for g in rep_param.hygiene.clones if g.kind == "near_function"]
+    assert len(near_param) == 1 and near_param[0].similarity >= 0.85
+
+    shift_repo = _write_tree(
+        tmp_path / "shift_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": base_fn, "pkg/b.py": param_local_fn},
+    )
+    _, rep_shift = analyze_paths([shift_repo], AnalyzeOptions(min_modules=1))
+    near_shift = [g for g in rep_shift.hygiene.clones if g.kind == "near_function"]
+    assert len(near_shift) == 1 and near_shift[0].similarity >= 0.78
+
+    split_repo = _write_tree(
+        tmp_path / "split_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": base_fn, "pkg/b.py": split_loop_fn},
+    )
+    _, rep_split = analyze_paths([split_repo], AnalyzeOptions(min_modules=1))
+    near_split = [g for g in rep_split.hygiene.clones if g.kind == "near_function"]
+    assert len(near_split) == 1 and near_split[0].similarity >= 0.78
+
+    # Global symbol named V0 does not collide with local variable numbering
+    g_a = "\n".join(
+        [
+            "V0 = 42",
+            "V1 = 99",
+            "def glob_a(items: list[int], factor: int) -> int:",
+            "    local_x = factor + V0",
+            *body_lines[2:-1],
+            "    return acc + local_x",
+            "",
+        ]
+    )
+    g_b = g_a.replace("glob_a", "glob_b").replace("local_x = factor + V0", "other_y = factor + V1")
+    v0_repo = _write_tree(
+        tmp_path / "v0_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": g_a, "pkg/b.py": g_b},
+    )
+    _, rep_v0 = analyze_paths([v0_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "exact_function" for g in rep_v0.hygiene.clones)
+
+
+def test_lambda_nested_def_annassign_and_nested_clone_pruning(tmp_path: Path) -> None:
+    fn_a = "\n".join(
+        [
+            "def build_a(rows: list[object]) -> list[object]:",
+            "    hint: str",
+            "    out: list[int] = []",
+            "    rows.sort(key=lambda x: (x.id, x.score))",
+            "    def _nested_a(arg_a: object) -> int:",
+            "        val = arg_a.id + len(rows)",
+            "        if val > 10:",
+            "            val += 2",
+            "        elif val > 5:",
+            "            val += 1",
+            "        else:",
+            "            val -= 1",
+            "        for step in range(3):",
+            "            val += step * 2",
+            "        if val % 2 == 0:",
+            "            val += 4",
+            "        return val",
+            "    for row in rows:",
+            "        out.append(_nested_a(row))",
+            "    return out",
+            "",
+        ]
+    )
+    fn_b = "\n".join(
+        [
+            "def build_b(records: list[object]) -> list[object]:",
+            "    res = []",
+            "    records.sort(key=lambda item: (item.id, item.score))",
+            "    def _nested_b(arg_b: object) -> int:",
+            "        cur = arg_b.id + len(records)",
+            "        if cur > 10:",
+            "            cur += 2",
+            "        elif cur > 5:",
+            "            cur += 1",
+            "        else:",
+            "            cur -= 1",
+            "        for step in range(3):",
+            "            cur += step * 2",
+            "        if cur % 2 == 0:",
+            "            cur += 4",
+            "        return cur",
+            "    for rec in records:",
+            "        res.append(_nested_b(rec))",
+            "    return res",
+            "",
+        ]
+    )
+    repo = _write_tree(
+        tmp_path / "ann_nested_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": fn_a, "pkg/b.py": fn_b},
+    )
+    _, rep = analyze_paths([repo], AnalyzeOptions(min_modules=1))
+    assert len(rep.hygiene.clones) == 1
+    grp = rep.hygiene.clones[0]
+    assert grp.kind == "exact_function"
+    assert grp.severity == "hard"
+    assert {s.symbol for s in grp.sites} == {"build_a", "build_b"}
+
+
+def test_block_sampling_inline_helper_decorators_compound_window_and_safe_merge(
+    tmp_path: Path,
+) -> None:
+    # 1. 18-line short helper inlined verbatim into 60-line caller -> exact_block hard
+    helper_block = [
+        "    total = 0",
+        "    for idx, val in enumerate(items):",
+        "        scaled = (val + idx) * factor + 3",
+        "        if scaled > 20:",
+        "            total += scaled - 4",
+        "        elif scaled > 10:",
+        "            total += scaled + 2",
+        "        else:",
+        "            total += idx + 1",
+        "        if total > 80:",
+        "            total -= 5",
+        "        if val % 2 == 0:",
+        "            total += val",
+        "        else:",
+        "            total += factor",
+        "        total += len(items)",
+        "    total += factor * 2",
+    ]
+    helper_src = "\n".join(
+        [
+            "def short_helper(items: list[int], factor: int) -> int:",
+            *helper_block,
+            "    return total",
+            "",
+        ]
+    )
+    long_prefix = [f"    pre_{k} = len(items) + {k + 100}" for k in range(22)]
+    long_suffix = [f"    post_{k} = total + {k + 200}" for k in range(20)]
+    long_src = "\n".join(
+        [
+            "def long_caller(items: list[int], factor: int) -> int:",
+            *long_prefix,
+            *helper_block,
+            *long_suffix,
+            "    return total + post_19",
+            "",
+        ]
+    )
+    inline_repo = _write_tree(
+        tmp_path / "inline_helper_repo",
+        {"pkg/__init__.py": "", "pkg/helpers.py": helper_src, "pkg/caller.py": long_src},
+    )
+    _, rep_inline = analyze_paths([inline_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block"
+        and g.severity == "hard"
+        and {s.symbol for s in g.sites} == {"short_helper", "long_caller"}
+        for g in rep_inline.hygiene.clones
+    )
+
+    # 2. Different route decorators wrapping identical single `with` body -> exact_block hard
+    with_lines = [
+        "    with lock_ctx():",
+        "        acc = 0",
+        *[
+            f"        if len(rows) > {k}:\n            acc += (rows[0] + {k}) * 2"
+            for k in range(11)
+        ],
+        "        return acc",
+    ]
+    route_a = "\n".join(
+        ['@router.post("/v1/orders")', "def route_v1(rows: list[int]) -> int:", *with_lines, ""]
+    )
+    route_b = "\n".join(
+        [
+            '@router.post("/v2/orders")',
+            "def route_v2(items: list[int]) -> int:",
+            *[ln.replace("rows", "items") for ln in with_lines],
+            "",
+        ]
+    )
+    route_repo = _write_tree(
+        tmp_path / "route_repo",
+        {"pkg/__init__.py": "", "pkg/v1.py": route_a, "pkg/v2.py": route_b},
+    )
+    _, rep_route = analyze_paths([route_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block" and g.severity == "hard" and g.block_kind == "With"
+        for g in rep_route.hygiene.clones
+    )
+
+    # 3. Compound block internal sliding window: first 8 inner stmts shared, tail differs
+    shared_inner = [
+        "        acc = 0",
+        *[
+            f"        if len(items) > {k}:\n            acc += items[{k - 1}] + {k * 10}\n"
+            f"            acc += scale"
+            for k in range(1, 9)
+        ],
+        "        acc += scale * 3",
+        "        acc -= scale + 1",
+    ]
+    comp_a = "\n".join(
+        [
+            "def comp_a(items: list[int], scale: int) -> int:",
+            "    with ctx_a():",
+            *shared_inner,
+            "        acc += 999",
+            "        return acc",
+            "",
+        ]
+    )
+    comp_b = "\n".join(
+        [
+            "def comp_b(items: list[int], scale: int) -> int:",
+            "    with ctx_b():",
+            *shared_inner,
+            "        acc ^= 777",
+            "        return acc - 1",
+            "",
+        ]
+    )
+    comp_repo = _write_tree(
+        tmp_path / "comp_inner_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": comp_a, "pkg/b.py": comp_b},
+    )
+    _, rep_comp = analyze_paths([comp_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block" and g.severity == "hard" and g.block_kind == "Window"
+        for g in rep_comp.hygiene.clones
+    )
+
+    # 4. Safe sliding-window merge when [0:6] and [1:7] match but [0:7] fails var reuse
+    mid_stmts = [
+        (
+            f"    if len(items) > {k}:\n"
+            f"        acc += (items[{k - 1}] + scale) * {k + 1} + {10 + k}\n"
+            "        acc += 1"
+        )
+        for k in range(1, 6)
+    ]
+    merge_a = "\n".join(
+        [
+            "def merge_a(items: list[int], scale: int, extra: int) -> int:",
+            "    first_a = scale + 7",
+            *mid_stmts,
+            "    tail = first_a + scale",
+            "    return tail + extra",
+            "",
+        ]
+    )
+    merge_b = "\n".join(
+        [
+            "def merge_b(rows: list[int], scale: int, other: int) -> int:",
+            "    first_b = scale + 7",
+            *[s.replace("items", "rows") for s in mid_stmts],
+            "    tail = other + scale",
+            "    return tail + first_b",
+            "",
+        ]
+    )
+    merge_repo = _write_tree(
+        tmp_path / "safe_merge_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": merge_a, "pkg/b.py": merge_b},
+    )
+    _, rep_merge = analyze_paths([merge_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block" and g.block_kind == "Window" for g in rep_merge.hygiene.clones
+    )
+
+
+def test_near_clone_skewed_windowed_containment_multiset_and_medoid(tmp_path: Path) -> None:
+    short_core = [
+        "    acc = 0",
+        "    bias = 5",
+        "    for idx, val in enumerate(items):",
+        "        cur = (val + idx) * factor + bias",
+        "        if cur > 15:",
+        "            acc += cur - 3",
+        "        elif cur > 7:",
+        "            acc += cur + 2",
+        "        else:",
+        "            acc += idx + 1",
+        "        if acc > 60:",
+        "            acc -= bias",
+        "        if val % 2 == 0:",
+        "            acc += val * 2 + idx",
+        "        else:",
+        "            acc += factor * 3 + idx",
+        "        acc += len(items) + bias",
+    ]
+    short_fn = "\n".join(
+        [
+            "def short_proc(items: list[int], factor: int) -> int:",
+            *short_core,
+            "    return acc",
+            "",
+        ]
+    )
+    # Copy short_core into lines ~27..45 of a 65-line function with one small expression edit
+    tweaked_core = [
+        ln.replace("acc += factor * 3 + idx", "acc += factor * 5 + idx + 1")
+        for ln in short_core
+    ]
+    long_top = [
+        f"    if len(items) > {k + 30}:\n        seed_{k} = items[0] + {k + 100}"
+        for k in range(12)
+    ]
+    long_bot = [
+        f"    if len(items) > {k + 60}:\n        tail_{k} = acc + {k + 200}"
+        for k in range(12)
+    ]
+    long_fn = "\n".join(
+        [
+            "def long_proc(items: list[int], factor: int) -> int:",
+            "    acc = 1",
+            *long_top,
+            *tweaked_core[1:],
+            *long_bot,
+            "    return acc",
+            "",
+        ]
+    )
+    skewed_repo = _write_tree(
+        tmp_path / "skewed_near_repo",
+        {"pkg/__init__.py": "", "pkg/short.py": short_fn, "pkg/long.py": long_fn},
+    )
+    _, rep_skewed = analyze_paths([skewed_repo], AnalyzeOptions(min_modules=1))
+    near_skewed = [g for g in rep_skewed.hygiene.clones if g.kind == "near_function"]
+    assert len(near_skewed) == 1
+    assert near_skewed[0].severity == "advisory"
+    long_site = next(s for s in near_skewed[0].sites if s.symbol == "long_proc")
+    assert long_site.line >= 20 and long_site.end_line <= 55
+
+    # Scattered sub-fragments across a 300-line giant function -> eliminated by Windowed Containment
+    giant_body = [
+        "    total = 0",
+        *short_core[2:7],
+        *[f"    total += len(items) + {k + 100}" for k in range(120)],
+        *short_core[7:12],
+        *[f"    total ^= (factor + {k + 500})" for k in range(120)],
+        *short_core[12:],
+        *[f"    total += {k + 900}" for k in range(30)],
+        "    return total",
+    ]
+    giant_fn = "\n".join(
+        ["def giant_host(items: list[int], factor: int) -> int:", *giant_body, ""]
+    )
+    scattered_repo = _write_tree(
+        tmp_path / "scattered_repo",
+        {"pkg/__init__.py": "", "pkg/short.py": short_fn, "pkg/giant.py": giant_fn},
+    )
+    _, rep_scattered = analyze_paths([scattered_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "near_function" for g in rep_scattered.hygiene.clones)
+
+    # 1B-i negative case (a): Peer size — 1 branch + unique tail vs 4x isomorphic branch
+    iso_unit = [
+        "    if len(items) > idx_0:",
+        "        acc += items[0] + factor",
+        "    else:",
+        "        acc -= factor",
+    ]
+    peer_unique = "\n".join(
+        [
+            "def peer_once(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            "    idx_0 = 2",
+            *[s.replace("acc", "acc") for s in iso_unit],
+            "    try:",
+            "        ratio = factor / max(1, len(items))",
+            "    except ZeroDivisionError:",
+            "        ratio = 0.0",
+            "    summary = [int(ratio + k) for k in items if k > 0]",
+            "    return acc + len(summary)",
+            "",
+        ]
+    )
+    peer_repeat = "\n".join(
+        [
+            "def peer_four(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            "    idx_0 = 2",
+            *iso_unit,
+            *iso_unit,
+            *iso_unit,
+            *iso_unit,
+            "    return acc",
+            "",
+        ]
+    )
+    peer_rep_repo = _write_tree(
+        tmp_path / "peer_repeat_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": peer_unique, "pkg/b.py": peer_repeat},
+    )
+    _, rep_peer = analyze_paths([peer_rep_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "near_function" for g in rep_peer.hygiene.clones)
+
+    # 1B-i negative case (b): Skewed size — 15L single-logic fn vs 55L 5x repeated short fragment
+    frag = [
+        "    for idx, val in enumerate(items):",
+        "        if val > factor:",
+        "            acc += (val + idx) * 2",
+        "        else:",
+        "            acc += idx + 1",
+    ]
+    single_15 = "\n".join(
+        [
+            "def flow_single(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            *frag,
+            "    if len(items) > 10:",
+            "        acc = acc * factor + 9",
+            "    elif factor > 3:",
+            "        acc = acc ^ len(items)",
+            "    else:",
+            "        acc = acc - 7",
+            "    try:",
+            "        out = acc + items[0]",
+            "    except IndexError:",
+            "        out = acc",
+            "    return out",
+            "",
+        ]
+    )
+    repeat_55 = "\n".join(
+        [
+            "def flow_repeat(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            *(frag * 6),
+            *[f"    acc += {k + 1}" for k in range(20)],
+            "    return acc",
+            "",
+        ]
+    )
+    skewed_rep_repo = _write_tree(
+        tmp_path / "skewed_repeat_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": single_15, "pkg/b.py": repeat_55},
+    )
+    _, rep_skewed_rep = analyze_paths([skewed_rep_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "near_function" for g in rep_skewed_rep.hygiene.clones)
+
+    # Medoid star clustering blocks A~B~C~D transitive snowball chaining
+    p_blocks = [
+        [
+            f"    if len(items) > {k}:",
+            f"        acc += (items[0] + {k * 3}) * factor",
+            "    else:",
+            f"        acc += factor + {k * 7}",
+            f"    acc ^= items[0] + {k * 11}",
+        ]
+        for k in range(1, 9)
+    ]
+    q_tail = [
+        "    while acc > 500:",
+        "        acc = (acc // 2) + len(items)",
+        "        if acc % 3 == 0:",
+        "            break",
+        "    acc += 77",
+    ]
+    r_mid = [
+        "    try:",
+        "        acc += items[1] * (factor + 9)",
+        "    except IndexError:",
+        "        acc += factor",
+        "    acc -= 13",
+    ]
+    s_head = [
+        "    match factor:",
+        "        case 0:",
+        "            acc += 101",
+        "        case _:",
+        "            acc += factor * 19",
+    ]
+
+    def _chain_fn(name: str, parts: list[list[str]]) -> str:
+        body = [ln for blk in parts for ln in blk]
+        hdr = f"def {name}(items: list[int], factor: int) -> int:"
+        return "\n".join([hdr, "    acc = 0", *body, "    return acc", ""])
+
+    medoid_repo = _write_tree(
+        tmp_path / "medoid_chain_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/fa.py": _chain_fn("fn_a", p_blocks),
+            "pkg/fb.py": _chain_fn("fn_b", [*p_blocks[:7], q_tail]),
+            "pkg/fc.py": _chain_fn("fn_c", [*p_blocks[:6], r_mid, q_tail]),
+            "pkg/fd.py": _chain_fn("fn_d", [*p_blocks[:5], s_head, r_mid, q_tail]),
+        },
+    )
+    _, rep_medoid = analyze_paths([medoid_repo], AnalyzeOptions(min_modules=1))
+    near_med = [g for g in rep_medoid.hygiene.clones if g.kind == "near_function"]
+    assert len(near_med) == 1
+    assert len(near_med[0].sites) == 3
+    assert not {"fn_a", "fn_d"}.issubset({s.symbol for s in near_med[0].sites})
+
+
+def test_flat_declarative_calls_suppression_intra_block_and_repo_self_scan(
+    tmp_path: Path,
+) -> None:
+    def _cli_fn(name: str, flag_prefix: str) -> str:
+        return "\n".join(
+            [
+                f"def {name}(parser: object) -> None:",
+                "    parser.add_argument(",
+                f'        "--{flag_prefix}-input",',
+                '        type=str,',
+                f'        default="{flag_prefix}_in",',
+                '        help="Input file path for run",',
+                "    )",
+                "    parser.add_argument(",
+                f'        "--{flag_prefix}-output",',
+                '        type=str,',
+                f'        default="{flag_prefix}_out",',
+                '        help="Output file path for run",',
+                "    )",
+                "    parser.add_argument(",
+                f'        "--{flag_prefix}-mode",',
+                '        type=str,',
+                f'        default="{flag_prefix}_mode",',
+                '        help="Execution mode for run",',
+                "    )",
+                "",
+            ]
+        )
+
+    cli_repo = _write_tree(
+        tmp_path / "flat_cli_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/cli_a.py": _cli_fn("reg_a", "alpha"),
+            "pkg/cli_b.py": _cli_fn("reg_b", "beta"),
+        },
+    )
+    _, rep_cli = analyze_paths([cli_repo], AnalyzeOptions(min_modules=1))
+    assert rep_cli.hygiene.clones == ()
+
+    # Intra-file disjoint blocks inside the same function
+    loop_block = [
+        "        for idx, val in enumerate(items):",
+        "            scaled = (val + idx) * factor + 3",
+        "            if scaled > 10:",
+        "                acc += scaled",
+        "            elif scaled > 4:",
+        "                acc += idx + 1",
+        "            else:",
+        "                acc += factor",
+        "            if val % 2 == 0:",
+        "                acc += val",
+        "            else:",
+        "                acc += bias",
+        "            acc += len(items) + factor",
+    ]
+    same_fn_disjoint = "\n".join(
+        [
+            "def two_loops(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            "    bias = 5",
+            "    if factor > 0:",
+            *loop_block,
+            "    acc += 100",
+            "    if factor < 10:",
+            *loop_block,
+            "    return acc",
+            "",
+        ]
+    )
+    intra_blk_repo = _write_tree(
+        tmp_path / "intra_blk_repo",
+        {"pkg/__init__.py": "", "pkg/only.py": same_fn_disjoint},
+    )
+    _, rep_intra_blk = analyze_paths([intra_blk_repo], AnalyzeOptions(min_modules=1))
+    assert any(g.kind == "exact_block" for g in rep_intra_blk.hygiene.clones)
+    (intra_blk_repo / ".codespine.toml").write_text(
+        "[hygiene]\ninclude_intra_file = false\n", encoding="utf-8"
+    )
+    _, rep_intra_off = analyze_paths([intra_blk_repo], AnalyzeOptions(min_modules=1))
+    assert rep_intra_off.hygiene.clones == ()
+
+    # Self-scan across codespine src/ produces zero clones
+    src_root = Path(__file__).resolve().parents[1] / "src"
+    _, self_rep = analyze_paths([src_root], AnalyzeOptions(min_modules=1))
+    assert self_rep.hygiene.clones == ()
+
+
+
+def test_reviewer_edge_cases_scope_isolation_windows_and_nested_near(tmp_path: Path) -> None:
+    from codespine.analysis._hygiene_ast import _extract_file_functions
+    from codespine.discovery import DiscoveredFile
+
+    # 1. Exact identical flat calls (<5 stmts, branches==1) still trigger exact_function
+    exact_flat = "\n".join(
+        [
+            "def add_opts(parser: object) -> None:",
+            "    parser.add_argument(",
+            '        "--flag-one",',
+            "        type=str,",
+            '        default="a",',
+            '        help="First option",',
+            "    )",
+            "    parser.add_argument(",
+            '        "--flag-two",',
+            "        type=int,",
+            "        default=2,",
+            '        help="Second option",',
+            "    )",
+            "    parser.add_argument(",
+            '        "--flag-three",',
+            "        action='store_true',",
+            '        help="Third option",',
+            "    )",
+            "",
+        ]
+    )
+    flat_exact_repo = _write_tree(
+        tmp_path / "flat_exact_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": exact_flat, "pkg/b.py": exact_flat},
+    )
+    _, rep_flat_exact = analyze_paths([flat_exact_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_function" and g.severity == "hard" for g in rep_flat_exact.hygiene.clones
+    )
+
+    # 2. Nested >=15L helper inside exact_function clone must NOT leak as near_function
+    nested_helper = [
+        "    def _big_inner(xs: list[int], scale: int) -> int:",
+        "        tot = 0",
+        *[
+            f"        if len(xs) > {k}:\n            tot += (xs[0] + {k}) * scale"
+            for k in range(1, 8)
+        ],
+        "        return tot",
+    ]
+    outer_tpl = "\n".join(
+        [
+            "def {fn}(items: list[int], scale: int) -> int:",
+            *nested_helper,
+            "    acc = _big_inner(items, scale)",
+            *[
+                f"    if len(items) > {k + 20}:\n        acc += items[0] + {k}"
+                for k in range(14)
+            ],
+            "    return acc",
+            "",
+        ]
+    )
+    nested_near_repo = _write_tree(
+        tmp_path / "nested_near_leak_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": outer_tpl.format(fn="outer_a"),
+            "pkg/b.py": outer_tpl.format(fn="outer_b"),
+        },
+    )
+    _, rep_nested_near = analyze_paths([nested_near_repo], AnalyzeOptions(min_modules=1))
+    assert len(rep_nested_near.hygiene.clones) == 1
+    assert rep_nested_near.hygiene.clones[0].kind == "exact_function"
+
+    # 3. Dead-assign preserves exec/non_data lines; annotations do not count as reads; lambda keeps
+    # closure var; nested ClassDef attr and `global G` with child param `G` are isolated.
+    core_15 = [
+        "    acc = 0",
+        *[
+            f"    if len(items) > {k}:\n        acc += (items[0] + {k}) * factor"
+            for k in range(1, 7)
+        ],
+    ]
+    fn_dead_a = "\n".join(
+        [
+            "def inv_a(items: list[int], factor: int) -> int:",
+            '    tag = "dead_type"',
+            "    typed_v: tag = 1",
+            *core_15,
+            "    return acc + typed_v",
+            "",
+        ]
+    )
+    fn_dead_b = "\n".join(
+        [
+            "def inv_b(items: list[int], factor: int) -> int:",
+            "    typed_v = 1",
+            *core_15,
+            "    return acc + typed_v",
+            "",
+        ]
+    )
+    inv_file_a = tmp_path / "inv_a.py"
+    inv_file_b = tmp_path / "inv_b.py"
+    inv_file_a.write_text(fn_dead_a, encoding="utf-8")
+    inv_file_b.write_text(fn_dead_b, encoding="utf-8")
+    pf_a = _extract_file_functions(
+        DiscoveredFile(tmp_path, inv_file_a, "inv_a", "inv_a", "python"), config=HygieneConfig()
+    )[0]
+    pf_b = _extract_file_functions(
+        DiscoveredFile(tmp_path, inv_file_b, "inv_b", "inv_b", "python"), config=HygieneConfig()
+    )[0]
+    assert pf_a.exec_lines == pf_b.exec_lines + 1
+    assert pf_a.non_data_lines == pf_b.non_data_lines + 1
+    assert pf_a.strict_hash == pf_b.strict_hash
+
+    # Lambda capture, ClassDef attribute isolation, global G vs inner(G), async def & nonlocal
+    lam_cap_a = "\n".join(
+        [
+            "def lam_a(items: list[int], factor: int) -> int:",
+            '    cap = "alpha"',
+            "    getter = lambda: len(cap)",
+            *core_15,
+            "    return acc + getter()",
+            "",
+        ]
+    )
+    lam_cap_b = lam_cap_a.replace("lam_a", "lam_b").replace('"alpha"', '"beta"')
+    cls_iso_a = "\n".join(
+        [
+            "def cls_a(items: list[int], factor: int) -> int:",
+            "    x = 1",
+            "    class _Box:",
+            "        x = 99",
+            *core_15,
+            "    return acc + _Box.x",
+            "",
+        ]
+    )
+    cls_iso_b = "\n".join(
+        [
+            "def cls_b(items: list[int], factor: int) -> int:",
+            "    x = 1",
+            "    class _Box:",
+            "        pass",
+            *core_15,
+            "    return acc + _Box.x",
+            "",
+        ]
+    )
+    glob_a = "\n".join(
+        [
+            "G = 0",
+            "H = 0",
+            "def glb_a(items: list[int], factor: int) -> int:",
+            "    global G",
+            "    G = 1",
+            "    def _sub(G: int) -> int:",
+            "        return G + 1",
+            *core_15,
+            "    return acc + _sub(factor)",
+            "",
+        ]
+    )
+    glob_b = glob_a.replace("glb_a", "glb_b").replace("global G\n    G = 1", "global H\n    H = 1")
+    iso_repo = _write_tree(
+        tmp_path / "scope_iso_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/lam_a.py": lam_cap_a,
+            "pkg/lam_b.py": lam_cap_b,
+            "pkg/cls_a.py": cls_iso_a,
+            "pkg/cls_b.py": cls_iso_b,
+            "pkg/glb_a.py": glob_a,
+            "pkg/glb_b.py": glob_b,
+        },
+    )
+    _, rep_iso = analyze_paths([iso_repo], AnalyzeOptions(min_modules=1))
+    assert not any(g.kind == "exact_function" for g in rep_iso.hygiene.clones)
+
+    # Nested async def + nonlocal scope normalization
+    async_a = "\n".join(
+        [
+            "async def async_outer_a(items: list[int], factor: int) -> int:",
+            "    state = 0",
+            "    async def _step(delta_a: int) -> int:",
+            "        nonlocal state",
+            "        state += delta_a",
+            "        return state",
+            *core_15,
+            "    for it in items:",
+            "        await _step(it)",
+            "    return state + acc",
+            "",
+        ]
+    )
+    async_b = (
+        async_a.replace("async_outer_a", "async_outer_b")
+        .replace("state", "counter")
+        .replace("delta_a", "delta_b")
+    )
+    async_repo = _write_tree(
+        tmp_path / "async_nonlocal_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": async_a, "pkg/b.py": async_b},
+    )
+    _, rep_async = analyze_paths([async_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_function" and g.severity == "hard" for g in rep_async.hygiene.clones
+    )
+
+    # 4. 4-statement sub-window (>=15L) + intra-file structural/near suppression
+    sub4_block = [
+        *[
+            f"    if len(items) > {k}:\n        acc += (items[0] + {k}) * factor\n"
+            f"        acc += factor + {k + 1}\n        acc -= {k}"
+            for k in range(1, 5)
+        ],
+    ]
+    win4_a = "\n".join(
+        [
+            "def win4_a(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            *sub4_block,
+            '    tag_a = len("alpha_only_tag")',
+            "    return acc + tag_a",
+            "",
+        ]
+    )
+    win4_b = "\n".join(
+        [
+            "def win4_b(items: list[int], factor: int) -> int:",
+            "    acc = 0",
+            *[f"    pad_{k} = len(items) + {k}" for k in range(4)],
+            *sub4_block,
+            '    tag_b = len("beta_different_tag")',
+            "    return acc + tag_b + pad_0",
+            "",
+        ]
+    )
+    win4_repo = _write_tree(
+        tmp_path / "win4_repo",
+        {"pkg/__init__.py": "", "pkg/a.py": win4_a, "pkg/b.py": win4_b},
+    )
+    _, rep_win4 = analyze_paths([win4_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block" and g.severity == "hard" for g in rep_win4.hygiene.clones
+    )
+
+    same_struct_src = (
+        "\n".join(
+            [
+                "def sf_a(items: list[int], scale: int) -> int:",
+                "    acc = 0",
+                *[f"    acc += len(items) + {k} + len('aa')" for k in range(1, 16)],
+                "    return acc",
+                "",
+            ]
+        )
+        + "\n"
+        + "\n".join(
+            [
+                "def sf_b(items: list[int], scale: int) -> int:",
+                "    acc = 0",
+                *[f"    acc += len(items) + {k} + len('bb')" for k in range(1, 16)],
+                "    return acc",
+                "",
+            ]
+        )
+    )
+    intra_sn_repo = _write_tree(
+        tmp_path / "intra_struct_near_repo",
+        {"pkg/__init__.py": "", "pkg/only.py": same_struct_src},
+    )
+    _, rep_intra_sn = analyze_paths([intra_sn_repo], AnalyzeOptions(min_modules=1))
+    assert not any(
+        g.kind in {"structural_function", "near_function"} for g in rep_intra_sn.hygiene.clones
+    )
+
+
+def _clone_fn_source(
+    name: str,
+    *,
+    extra_guard: bool = False,
+    literal_val: int = 10,
+    variant: int = 0,
+    inline_comment: str = "",
+) -> str:
+    def_suffix = f"  {inline_comment}" if inline_comment else ""
+    lines = [f"def {name}(x: int, flag: bool) -> int:{def_suffix}"]
+    if extra_guard:
+        lines.extend(["    if x < 0:", "        return 0"])
+    lines.extend(["    total = 0", "    if flag:"])
+    for k in range(1, 25):
+        if variant == 1:
+            lines.append(
+                f"        total = total ^ ((x << 1) + {k}) if (k_mod := x % {k + 2}) else total"
+            )
+        elif variant == 2:
+            lines.append(f"        total += abs(x - {k}) // (1 + (x & 1)) + {k * 2}")
+        else:
+            v = literal_val if k == 1 else k
+            lines.append(f"        total = (total + x + {v}) * 3 - x")
+    lines.append("    return total")
+    return "\n".join(lines) + "\n"
+
+
+def test_cross_kind_clone_degradation_matching(tmp_path: Path) -> None:
+    from codespine.compare import compare_reports
+    from codespine.pipeline import AnalyzeOptions, analyze_paths
+
+    base_repo = _write_tree(
+        tmp_path / "cross_kind_base",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _clone_fn_source("fn_a"),
+            "pkg/b.py": _clone_fn_source("fn_b"),
+        },
+    )
+    _, base_rep = analyze_paths([base_repo], AnalyzeOptions(min_modules=1))
+    assert any(g.kind == "exact_function" and g.severity == "hard" for g in base_rep.hygiene.clones)
+
+    # 1. Single-sided guard edit degrades exact_function -> exact_block over the same sites.
+    head_degraded_repo = _write_tree(
+        tmp_path / "cross_kind_head_degraded",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _clone_fn_source("fn_a", extra_guard=True),
+            "pkg/b.py": _clone_fn_source("fn_b"),
+        },
+    )
+    _, head_degraded_rep = analyze_paths([head_degraded_repo], AnalyzeOptions(min_modules=1))
+    assert any(
+        g.kind == "exact_block" and g.severity == "hard" for g in head_degraded_rep.hygiene.clones
+    )
+    diff_degraded = compare_reports(base_rep, head_degraded_rep, fail_on="recommended")
+    assert diff_degraded.gate_passed is True
+    assert diff_degraded.failed_rules == ()
+    assert diff_degraded.hygiene_diff.new_clones == ()
+    assert diff_degraded.hygiene_diff.worsened_clones == ()
+
+    # 2. Single-sided edit degrading to structural_function over the same sites also stays clean.
+    head_struct_repo = _write_tree(
+        tmp_path / "cross_kind_head_struct",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _clone_fn_source("fn_a", literal_val=999),
+            "pkg/b.py": _clone_fn_source("fn_b"),
+        },
+    )
+    _, head_struct_rep = analyze_paths([head_struct_repo], AnalyzeOptions(min_modules=1))
+    assert any(g.kind == "structural_function" for g in head_struct_rep.hygiene.clones)
+    diff_struct = compare_reports(base_rep, head_struct_rep, fail_on="recommended")
+    assert diff_struct.gate_passed is True
+    assert diff_struct.hygiene_diff.new_clones == ()
+    assert diff_struct.hygiene_diff.worsened_clones == ()
+
+    # 3. Single-sided guard edit PLUS adding a 3rd copy triggers worsened_clones and fails gate.
+    head_worsened_repo = _write_tree(
+        tmp_path / "cross_kind_head_worsened",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _clone_fn_source("fn_a", extra_guard=True),
+            "pkg/b.py": _clone_fn_source("fn_b"),
+            "pkg/c.py": _clone_fn_source("fn_c", extra_guard=True),
+        },
+    )
+    _, head_worsened_rep = analyze_paths([head_worsened_repo], AnalyzeOptions(min_modules=1))
+    diff_worsened = compare_reports(base_rep, head_worsened_rep, fail_on="recommended")
+    assert diff_worsened.gate_passed is False
+    assert "new-exact-clone" in diff_worsened.failed_rules
+    assert len(diff_worsened.hygiene_diff.worsened_clones) == 1
+    worsened = diff_worsened.hygiene_diff.worsened_clones[0]
+    assert [s.symbol for s in worsened.new_sites] == ["fn_c"]
+    assert {s.symbol for s in worsened.existing_sites} == {"fn_a", "fn_b"}
+
+    # 4. Escalating advisory -> hard or near_function -> exact_function must fail gate.
+    from codespine.ir.health import HealthSummary
+    from codespine.ir.hygiene import CloneGroup, CloneSite, HygieneReport
+    from codespine.ir.report import AnalysisReport
+
+    adv_site_a = CloneSite("pkg/a.py", "pkg.a", "short_fn", 1, 14, 12)
+    adv_site_b = CloneSite("pkg/b.py", "pkg.b", "short_fn", 1, 14, 12)
+    hard_site_a = CloneSite("pkg/a.py", "pkg.a", "short_fn", 1, 20, 18)
+    hard_site_b = CloneSite("pkg/b.py", "pkg.b", "short_fn", 1, 20, 18)
+    adv_base = AnalysisReport(
+        targets=(".",),
+        health=HealthSummary(),
+        hygiene=HygieneReport(
+            clones=(
+                CloneGroup(
+                    "exact_function:1111",
+                    "exact_function",
+                    "advisory",
+                    12,
+                    40,
+                    1.0,
+                    (adv_site_a, adv_site_b),
+                ),
+            )
+        ),
+    )
+    hard_head = AnalysisReport(
+        targets=(".",),
+        health=HealthSummary(),
+        hygiene=HygieneReport(
+            clones=(
+                CloneGroup(
+                    "exact_block:2222",
+                    "exact_block",
+                    "hard",
+                    18,
+                    55,
+                    1.0,
+                    (hard_site_a, hard_site_b),
+                    block_kind="If",
+                ),
+            )
+        ),
+    )
+    diff_sev_up = compare_reports(adv_base, hard_head, fail_on="recommended")
+    assert diff_sev_up.gate_passed is False
+    assert "new-exact-clone" in diff_sev_up.failed_rules
+
+    near_base = AnalysisReport(
+        targets=(".",),
+        health=HealthSummary(),
+        hygiene=HygieneReport(
+            clones=(
+                CloneGroup(
+                    "near_function:3333",
+                    "near_function",
+                    "advisory",
+                    20,
+                    60,
+                    0.85,
+                    (hard_site_a, hard_site_b),
+                ),
+            )
+        ),
+    )
+    exact_head = AnalysisReport(
+        targets=(".",),
+        health=HealthSummary(),
+        hygiene=HygieneReport(
+            clones=(
+                CloneGroup(
+                    "exact_function:4444",
+                    "exact_function",
+                    "hard",
+                    20,
+                    65,
+                    1.0,
+                    (hard_site_a, hard_site_b),
+                ),
+            )
+        ),
+    )
+    diff_tier_up = compare_reports(near_base, exact_head, fail_on="recommended")
+    assert diff_tier_up.gate_passed is False
+    assert "new-exact-clone" in diff_tier_up.failed_rules
+
+    # 5. Intact exact_block + newly added second exact_block in same functions must NOT be dropped.
+    blk_existing = CloneGroup(
+        "exact_block:aaaa",
+        "exact_block",
+        "hard",
+        16,
+        50,
+        1.0,
+        (
+            CloneSite("pkg/a.py", "pkg.a", "fn_pair", 10, 26, 16),
+            CloneSite("pkg/b.py", "pkg.b", "fn_pair", 10, 26, 16),
+        ),
+        block_kind="If",
+    )
+    blk_added = CloneGroup(
+        "exact_block:bbbb",
+        "exact_block",
+        "hard",
+        24,
+        80,
+        1.0,
+        (
+            CloneSite("pkg/a.py", "pkg.a", "fn_pair", 40, 64, 24),
+            CloneSite("pkg/b.py", "pkg.b", "fn_pair", 40, 64, 24),
+        ),
+        block_kind="For",
+    )
+    diff_second_blk = compare_reports(
+        AnalysisReport(
+            targets=(".",),
+            health=HealthSummary(),
+            hygiene=HygieneReport(clones=(blk_existing,)),
+        ),
+        AnalysisReport(
+            targets=(".",),
+            health=HealthSummary(),
+            hygiene=HygieneReport(clones=(blk_existing, blk_added)),
+        ),
+        fail_on="recommended",
+    )
+    assert diff_second_blk.gate_passed is False
+    assert "new-exact-clone" in diff_second_blk.failed_rules
+    assert len(diff_second_blk.hygiene_diff.new_clones) == 1
+    assert diff_second_blk.hygiene_diff.new_clones[0].group_id == "exact_block:bbbb"
+
+
+def _dispatch_src(
+    fn_name: str = "protocol_dispatch", *, directive: str = "", leading_blank_lines: int = 0
+) -> str:
+    prefix = ["\n" * leading_blank_lines] if leading_blank_lines else []
+    body = [
+        "def dec(fn):",
+        "    return fn",
+        "",
+        *prefix,
+    ]
+    if directive:
+        body.append(directive)
+    body.extend(
+        [
+            "@dec",
+            f"def {fn_name}(cmd: str, payload: int) -> int:",
+            "    total = 0",
+        ]
+    )
+    for k in range(1, 22):
+        body.append(f"    if cmd == 'k{k}':")
+        body.append(f"        total += payload + {k}")
+    body.append("    return total")
+    return "\n".join(body) + "\n"
+
+
+def test_inline_hygiene_suppressions_audit_and_compat(tmp_path: Path) -> None:
+    import json
+
+    from codespine.analysis.hygiene import analyze_hygiene
+    from codespine.compare import compare_reports
+    from codespine.config import HygieneConfig
+    from codespine.discovery import DiscoveredFile
+    from codespine.ir.diff import DiffReport
+    from codespine.ir.report import AnalysisReport
+    from codespine.pipeline import AnalyzeOptions, analyze_paths
+    from codespine.renderers import BundleRenderer, DiffMarkdownRenderer, MarkdownRenderer
+
+    base_repo = _write_tree(
+        tmp_path / "hyg_sup_base",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _clone_fn_source("shim_a"),
+            "pkg/b.py": _clone_fn_source("shim_b"),
+        },
+    )
+    _, base_rep = analyze_paths([base_repo], AnalyzeOptions(min_modules=1))
+
+    # Head introduces audited EXACT_CLONE (above def + inline def) and OVERSIZED_FUNC (@dec)
+    # alongside bare ignore and missing-reason directives.
+    head_repo = _write_tree(
+        tmp_path / "hyg_sup_head",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": "# codespine: ignore[EXACT_CLONE] -- standalone isolated shim\n"
+            + _clone_fn_source("shim_a"),
+            "pkg/b.py": _clone_fn_source("shim_b"),
+            "pkg/inline_a.py": _clone_fn_source(
+                "inline_shim_a",
+                variant=1,
+                inline_comment="# codespine: ignore[EXACT_CLONE, PRIVATE_BYPASS] -- def-line shim",
+            ),
+            "pkg/inline_b.py": _clone_fn_source("inline_shim_b", variant=1),
+            "pkg/dispatch.py": _dispatch_src(
+                directive="# codespine: ignore[OVERSIZED_FUNC] -- protocol dispatch table"
+            ),
+            "pkg/bare_only.py": _dispatch_src(
+                fn_name="bare_dispatch",
+                directive="# codespine: ignore -- bare ignore must not exempt hygiene",
+            ),
+            "pkg/missing_reason.py": "# codespine: ignore[EXACT_CLONE]\n"
+            + _clone_fn_source("orphan_copy_a", variant=2),
+            "pkg/missing_reason_b.py": _clone_fn_source("orphan_copy_b", variant=2),
+            ".codespine.toml": (
+                'preset = "default"\n'
+                "[hygiene]\n"
+                "advisory_func_lines = 40\n"
+                "severe_func_lines = 50\n"
+                "min_func_branches = 5\n"
+            ),
+        },
+    )
+    _, head_rep = analyze_paths([head_repo], AnalyzeOptions(min_modules=1))
+
+    # Missing reason emits scope warning; mixed/explicit hygiene tags emit no unknown-tag warning.
+    assert any("Ignored inline suppression without reason" in w for w in head_rep.scope_warnings)
+    assert not any("Ignored unknown suppression tag" in w for w in head_rep.scope_warnings)
+
+    sup_tags = {(s.symbol, s.tag, s.reason) for s in head_rep.hygiene.suppressions}
+    assert ("shim_a", "EXACT_CLONE", "standalone isolated shim") in sup_tags
+    assert ("inline_shim_a", "EXACT_CLONE", "def-line shim") in sup_tags
+    assert ("protocol_dispatch", "OVERSIZED_FUNC", "protocol dispatch table") in sup_tags
+    assert not any(sym == "orphan_copy_a" for sym, _, _ in sup_tags)
+
+    # shim_a <-> shim_b and inline_shim_a <-> inline_shim_b suppressed; orphan pair NOT suppressed.
+    clone_syms = {st.symbol for grp in head_rep.hygiene.clones for st in grp.sites}
+    assert "shim_a" not in clone_syms
+    assert "shim_b" not in clone_syms
+    assert "inline_shim_a" not in clone_syms
+    assert "inline_shim_b" not in clone_syms
+    assert {"orphan_copy_a", "orphan_copy_b"} <= clone_syms
+
+    # dispatch.py is exempted from oversized_functions, bare_only.py is NOT exempted.
+    assert not any("dispatch.py" in fn.file_path for fn in head_rep.hygiene.oversized_functions)
+    assert any("bare_only.py" in fn.file_path for fn in head_rep.hygiene.oversized_functions)
+    assert head_rep.hygiene.summary.suppressed_count == len(head_rep.hygiene.suppressions)
+    assert head_rep.health is not None
+    assert head_rep.health.suppressed_count >= len(head_rep.hygiene.suppressions)
+
+    # Direct analyze_hygiene with warnings_sink also records missing-reason warning.
+    direct_warnings: list[str] = []
+    analyze_hygiene(
+        [
+            DiscoveredFile(
+                root=head_repo,
+                file_path=head_repo / "pkg/missing_reason.py",
+                module_id="pkg.missing_reason",
+                package_id="pkg",
+                language="python",
+            )
+        ],
+        config=HygieneConfig(),
+        base_dir=head_repo,
+        warnings_sink=direct_warnings,
+    )
+    assert any("Ignored inline suppression without reason" in w for w in direct_warnings)
+
+    # MarkdownRenderer & BundleRenderer include hygiene suppressions.
+    md_out = MarkdownRenderer().render(head_rep)
+    assert "## Suppressed Findings" in md_out
+    assert "standalone isolated shim" in md_out
+    bundle_files = BundleRenderer().render_files(head_rep)
+    bundle_idx = json.loads(bundle_files["index.json"])
+    assert any(
+        item["concept_id"].startswith("hygiene:") and item["tag"] == "OVERSIZED_FUNC"
+        for item in bundle_idx["suppressed_findings"]
+    )
+
+    # DiffReport.new_suppressions surfaces newly added hygiene suppressions (REVIEW REQUIRED).
+    diff_rep = compare_reports(base_rep, head_rep, fail_on="recommended")
+    diff_hyg_tags = {(s.canonical_name, s.tag) for s in diff_rep.new_suppressions}
+    assert ("shim_a", "EXACT_CLONE") in diff_hyg_tags
+    assert ("inline_shim_a", "EXACT_CLONE") in diff_hyg_tags
+    assert ("protocol_dispatch", "OVERSIZED_FUNC") in diff_hyg_tags
+    diff_md = DiffMarkdownRenderer().render(diff_rep)
+    assert "## New Suppressions (REVIEW REQUIRED)" in diff_md
+    assert "protocol dispatch table" in diff_md
+
+    # DiffReport round-trip preserves hygiene suppression tags.
+    diff_rt = DiffReport.from_json(diff_rep.to_json())
+    assert diff_rt == diff_rep
+
+    # Line-number drift later in head_v2 does not re-report existing hygiene suppressions.
+    head_v2_repo = _write_tree(
+        tmp_path / "hyg_sup_head_v2",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": "\n\n# codespine: ignore[EXACT_CLONE] -- standalone isolated shim\n"
+            + _clone_fn_source("shim_a"),
+            "pkg/b.py": _clone_fn_source("shim_b"),
+            "pkg/inline_a.py": "\n"
+            + _clone_fn_source(
+                "inline_shim_a",
+                variant=1,
+                inline_comment="# codespine: ignore[EXACT_CLONE, PRIVATE_BYPASS] -- def-line shim",
+            ),
+            "pkg/inline_b.py": _clone_fn_source("inline_shim_b", variant=1),
+            "pkg/dispatch.py": _dispatch_src(
+                directive="# codespine: ignore[OVERSIZED_FUNC] -- protocol dispatch table",
+                leading_blank_lines=3,
+            ),
+            "pkg/bare_only.py": _dispatch_src(
+                fn_name="bare_dispatch",
+                directive="# codespine: ignore -- bare ignore must not exempt hygiene",
+            ),
+            "pkg/missing_reason.py": "# codespine: ignore[EXACT_CLONE]\n"
+            + _clone_fn_source("orphan_copy_a", variant=2),
+            "pkg/missing_reason_b.py": _clone_fn_source("orphan_copy_b", variant=2),
+            ".codespine.toml": (
+                'preset = "default"\n'
+                "[hygiene]\n"
+                "advisory_func_lines = 40\n"
+                "severe_func_lines = 50\n"
+                "min_func_branches = 5\n"
+            ),
+        },
+    )
+    _, head_v2_rep = analyze_paths([head_v2_repo], AnalyzeOptions(min_modules=1))
+    diff_v2 = compare_reports(head_rep, head_v2_rep, fail_on="recommended")
+    assert diff_v2.new_suppressions == ()
+
+    # Backward-compatible deserialization of legacy v5 JSON missing hygiene.suppressions.
+    raw = json.loads(head_rep.to_json())
+    raw["hygiene"].pop("suppressions", None)
+    raw["hygiene"]["summary"].pop("suppressed_count", None)
+    legacy_loaded = AnalysisReport.from_json(json.dumps(raw))
+    assert legacy_loaded.hygiene.suppressions == ()
+    assert legacy_loaded.hygiene.summary.suppressed_count == 0
+
+
+def test_cross_package_private_clone_guidance() -> None:
+    from codespine.ir.diff import CloneGroupDiff, DiffReport
+    from codespine.ir.health import HealthSummary
+    from codespine.ir.hygiene import CloneSite, HygieneDiff
+    from codespine.renderers import DiffMarkdownRenderer
+
+    # Case 1: Cross-package private existing site (`pkg_a._internal:_helper` vs `pkg_b.api:run`).
+    priv_clone = CloneGroupDiff(
+        group_id="exact_function:deadbeef",
+        kind="exact_function",
+        severity="hard",
+        exec_lines=20,
+        similarity=1.0,
+        new_sites=(CloneSite("pkg_b/api.py", "pkg_b.api", "run", 10, 32, 20),),
+        existing_sites=(CloneSite("pkg_a/_internal.py", "pkg_a._internal", "_helper", 5, 27, 20),),
+    )
+    priv_diff = DiffReport(
+        gate_passed=False,
+        failed_rules=("new-exact-clone",),
+        fail_on_rules=("new-exact-clone",),
+        health_before=HealthSummary(),
+        health_after=HealthSummary(),
+        hygiene_diff=HygieneDiff(worsened_clones=(priv_clone,)),
+    )
+    priv_md = DiffMarkdownRenderer().render(priv_diff)
+    assert "extract shared public helper from" in priv_md
+    assert "reuse existing at" not in priv_md
+
+    # Private class / nested private symbol cross-package also prompts extraction.
+    priv_cls_clone = CloneGroupDiff(
+        group_id="exact_function:feedface",
+        kind="exact_function",
+        severity="hard",
+        exec_lines=20,
+        similarity=1.0,
+        new_sites=(CloneSite("pkg_b/api.py", "pkg_b.api", "run", 10, 32, 20),),
+        existing_sites=(
+            CloneSite("pkg_a/helpers.py", "pkg_a.helpers", "_InternalMixin.step", 5, 27, 20),
+        ),
+    )
+    priv_cls_diff = DiffReport(
+        gate_passed=False,
+        failed_rules=("new-exact-clone",),
+        fail_on_rules=("new-exact-clone",),
+        health_before=HealthSummary(),
+        health_after=HealthSummary(),
+        hygiene_diff=HygieneDiff(worsened_clones=(priv_cls_clone,)),
+    )
+    assert "extract shared public helper from" in DiffMarkdownRenderer().render(priv_cls_diff)
+
+    # Case 2: Same-package private helper stays "reuse existing at".
+    same_pkg_clone = CloneGroupDiff(
+        group_id="exact_function:deadbeef",
+        kind="exact_function",
+        severity="hard",
+        exec_lines=20,
+        similarity=1.0,
+        new_sites=(CloneSite("pkg_a/api.py", "pkg_a.api", "run", 10, 32, 20),),
+        existing_sites=(CloneSite("pkg_a/_internal.py", "pkg_a._internal", "_helper", 5, 27, 20),),
+    )
+    same_diff = DiffReport(
+        gate_passed=False,
+        failed_rules=("new-exact-clone",),
+        fail_on_rules=("new-exact-clone",),
+        health_before=HealthSummary(),
+        health_after=HealthSummary(),
+        hygiene_diff=HygieneDiff(worsened_clones=(same_pkg_clone,)),
+    )
+    assert "reuse existing at" in DiffMarkdownRenderer().render(same_diff)
+
+    # Case 3: Cross-package public helper stays "reuse existing at".
+    pub_clone = CloneGroupDiff(
+        group_id="exact_function:deadbeef",
+        kind="exact_function",
+        severity="hard",
+        exec_lines=20,
+        similarity=1.0,
+        new_sites=(CloneSite("pkg_b/api.py", "pkg_b.api", "run", 10, 32, 20),),
+        existing_sites=(CloneSite("pkg_a/shared.py", "pkg_a.shared", "public_helper", 5, 27, 20),),
+    )
+    pub_diff = DiffReport(
+        gate_passed=False,
+        failed_rules=("new-exact-clone",),
+        fail_on_rules=("new-exact-clone",),
+        health_before=HealthSummary(),
+        health_after=HealthSummary(),
+        hygiene_diff=HygieneDiff(worsened_clones=(pub_clone,)),
+    )
+    assert "reuse existing at" in DiffMarkdownRenderer().render(pub_diff)
+
+
+def test_show_hygiene_query_and_diff_config(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from codespine.cli import main
+    from codespine.pipeline import AnalyzeOptions, analyze_paths
+
+    repo = _write_tree(
+        tmp_path / "show_hygiene_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/m1.py": _clone_fn_source("copied_one"),
+            "pkg/m2.py": _clone_fn_source("copied_two"),
+            "pkg/m3.py": _clone_fn_source("copied_three"),
+            "pkg/m4.py": _clone_fn_source("copied_four"),
+            "pkg/big.py": _dispatch_src(),
+            ".codespine.toml": (
+                'preset = "default"\n'
+                "[hygiene]\n"
+                "advisory_func_lines = 40\n"
+                "severe_func_lines = 50\n"
+                "min_func_branches = 5\n"
+            ),
+        },
+    )
+    _, rep = analyze_paths([repo], AnalyzeOptions(min_modules=1))
+    assert len(rep.hygiene.clones) == 1
+    grp_id = rep.hygiene.clones[0].group_id
+    assert len(rep.hygiene.oversized_functions) == 1
+
+    # Overview includes start-end_line on clone sites.
+    assert main(["show", "-t", str(repo)]) == 0
+    overview_out = capsys.readouterr().out
+    st0 = rep.hygiene.clones[0].sites[0]
+    assert f":{st0.line}-{st0.end_line}" in overview_out
+
+    # Query by clone group_id shows all 4 sites untruncated with line-end_line.
+    assert main(["show", grp_id, "-t", str(repo)]) == 0
+    grp_out = capsys.readouterr().out
+    assert "Matching Hygiene Clones" in grp_out
+    for fn_name in ("copied_one", "copied_two", "copied_three", "copied_four"):
+        assert fn_name in grp_out
+    assert "(+1 more)" not in grp_out
+
+    # Query by oversized function name in Markdown & --json.
+    assert main(["show", "protocol_dispatch", "-t", str(repo)]) == 0
+    ov_out = capsys.readouterr().out
+    assert "Matching Oversized Functions" in ov_out
+    assert "protocol_dispatch" in ov_out
+
+    assert main(["show", "protocol_dispatch", "-t", str(repo), "--json"]) == 0
+    q_json = json.loads(capsys.readouterr().out)
+    assert q_json["match_count"] >= 1
+    assert len(q_json["hygiene_oversized"]) == 1
+    assert q_json["hygiene_oversized"][0]["qualname"] == "protocol_dispatch"
+
+    # CLI `codespine diff --config` & auto-discovery forward growth_delta_lines.
+    def _big_repo(dirname: str, extra_lines: int) -> Path:
+        lines = ["def huge_router(k: int) -> int:", "    acc = 0"]
+        for i in range(1, 20 + extra_lines):
+            lines.append(f"    if k == {i}:")
+            lines.append(f"        acc += {i}")
+        lines.append("    return acc")
+        return _write_tree(
+            tmp_path / dirname,
+            {
+                "pkg/__init__.py": "",
+                "pkg/router.py": "\n".join(lines) + "\n",
+                ".codespine.toml": (
+                    'preset = "default"\n'
+                    "[hygiene]\n"
+                    "advisory_func_lines = 20\n"
+                    "severe_func_lines = 30\n"
+                    "min_func_branches = 5\n"
+                ),
+            },
+        )
+
+    r_base = _big_repo("diff_cfg_base", 0)
+    r_head = _big_repo("diff_cfg_head", 6)
+    base_json = tmp_path / "base_rep.json"
+    head_dir = tmp_path / "head_anchor"
+    head_dir.mkdir()
+    head_json = head_dir / "head_rep.json"
+    _, base_r = analyze_paths([r_base], AnalyzeOptions(min_modules=1))
+    _, head_r = analyze_paths([r_head], AnalyzeOptions(min_modules=1))
+    base_json.write_text(base_r.to_json(), encoding="utf-8")
+    head_json.write_text(head_r.to_json(), encoding="utf-8")
+    capsys.readouterr()
+
+    custom_cfg = tmp_path / "custom.toml"
+    custom_cfg.write_text(
+        'preset = "default"\n[hygiene]\ngrowth_delta_lines = 5\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    # Without custom config, default growth_delta_lines=30 passes (+12 < 30).
+    assert (
+        main(
+            [
+                "diff",
+                str(base_json),
+                str(head_json),
+                "--no-config",
+                "--fail-on",
+                "recommended",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    # With --config setting growth_delta_lines=5, +12 triggers new-oversized-func (exit 1).
+    assert (
+        main(
+            [
+                "diff",
+                str(base_json),
+                str(head_json),
+                "--config",
+                str(custom_cfg),
+                "--fail-on",
+                "recommended",
+            ]
+        )
+        == 1
+    )
+    diff_cfg_out = capsys.readouterr().out
+    assert "new-oversized-func" in diff_cfg_out
+
+    # Auto-discovery from head_json directory picks up head_anchor/.codespine.toml.
+    (head_dir / ".codespine.toml").write_text(
+        'preset = "default"\n[hygiene]\ngrowth_delta_lines = 5\n', encoding="utf-8"
+    )
+    assert main(["diff", str(base_json), str(head_json), "--fail-on", "recommended"]) == 1
+    assert "new-oversized-func" in capsys.readouterr().out
+
+
+def test_nested_exact_function_pruned_inside_larger_exact_block(tmp_path: Path) -> None:
+    inner_lines = [
+        "    def _invoke_impl(ctx: object, payload: str) -> list[str]:",
+        "        cleaned = payload.strip()",
+        "        items: list[str] = []",
+        "        for part in cleaned.split(','):",
+        "            tok = part.strip()",
+        "            if not tok:",
+        "                continue",
+        "            if tok.startswith('sys_'):",
+        "                items.append(f'{ctx}:{tok}')",
+        "            else:",
+        "                items.append(tok.lower())",
+        "        items.sort()",
+        "        return items",
+    ]
+    shared_outer_block = [
+        "    if not name:",
+        "        raise ValueError('empty handoff name')",
+        "    normalized = name.strip().lower()",
+        *inner_lines,
+        "    tag = f'handoff:{normalized}'",
+        "    if strict:",
+        "        return (tag, _invoke_impl)",
+        "    return (normalized, _invoke_impl)",
+    ]
+    outer_a = "\n".join(
+        [
+            "def build_sync_handoff(name: str, strict: bool = True) -> object:",
+            "    mode = 'sync_v1'",
+            "    _ = len(mode)",
+            *shared_outer_block,
+            "",
+        ]
+    )
+    outer_b = "\n".join(
+        [
+            "def build_realtime_handoff(name: str, strict: bool = False, extra: int = 0) -> tuple:",
+            "    channel = f'rt_{extra}'",
+            "    if extra < 0:",
+            "        raise RuntimeError(channel)",
+            *shared_outer_block,
+            "",
+        ]
+    )
+    repo = _write_tree(
+        tmp_path / "nested_in_block_repo",
+        {"pkg/__init__.py": "", "pkg/sync_h.py": outer_a, "pkg/rt_h.py": outer_b},
+    )
+    _, rep = analyze_paths([repo], AnalyzeOptions(min_modules=1))
+    clones = rep.hygiene.clones
+    assert any(
+        g.kind == "exact_block"
+        and g.severity == "hard"
+        and {s.symbol for s in g.sites} == {"build_sync_handoff", "build_realtime_handoff"}
+        for g in clones
+    )
+    assert not any(
+        any(s.symbol.endswith("._invoke_impl") for s in g.sites) for g in clones
+    )
+
+    # First-statement nested closure (`o.line == fn.line`) capturing differently-named outer vars
+    # must also not leak as `near_function` when enclosed in a larger outer `exact_block`.
+    def _first_stmt_outer(fn_name: str, outer_var: str, pre_lines: list[str]) -> str:
+        closure_and_tail = [
+            "    def _first_inner(items: list[str], factor: int) -> list[str]:",
+            "        out: list[str] = []",
+            "        bias = len(items) + factor",
+            "        for idx, raw in enumerate(items):",
+            "            tok = raw.strip()",
+            "            if not tok:",
+            "                continue",
+            "            if idx % 2 == 0 and bias > 2:",
+            f"                out.append(f'{{{outer_var}}}:{{tok}}')",
+            "            elif tok.startswith('k_'):",
+            "                out.append(tok.upper())",
+            "            else:",
+            "                out.append(tok.lower())",
+            "        if len(out) > 10:",
+            "            out.reverse()",
+            "        out.sort()",
+            "        return out",
+            f"    tag = f'prefix:{{{outer_var}}}'",
+            "    if len(tag) > 3:",
+            "        return (tag, _first_inner)",
+            "    return ('fallback', _first_inner)",
+        ]
+        hdr = f"def {fn_name}({outer_var}: str, extra: int = 0) -> tuple:"
+        return "\n".join([hdr, *pre_lines, *closure_and_tail, ""])
+
+    repo_first = _write_tree(
+        tmp_path / "nested_first_stmt_repo",
+        {
+            "pkg/__init__.py": "",
+            "pkg/a.py": _first_stmt_outer("first_stmt_sync", "sync_label", ["    _ = extra + 1"]),
+            "pkg/b.py": _first_stmt_outer(
+                "first_stmt_rt",
+                "rt_label",
+                ["    if extra < 0:", "        raise ValueError('neg')"],
+            ),
+        },
+    )
+    _, rep_first = analyze_paths([repo_first], AnalyzeOptions(min_modules=1))
+    clones_first = rep_first.hygiene.clones
+    assert any(
+        g.kind == "exact_block"
+        and {s.symbol for s in g.sites} == {"first_stmt_sync", "first_stmt_rt"}
+        for g in clones_first
+    )
+    assert not any(
+        any(s.symbol.endswith("._first_inner") for s in g.sites) for g in clones_first
+    )
